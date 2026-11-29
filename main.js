@@ -1,17 +1,37 @@
+// ============================================================
+// 1. IMPORTAZIONI
+// Le due librerie arrivano dall'importmap definita in index.html
+// ============================================================
 import * as THREE from 'three';
-
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 
+
+// ============================================================
+// 2. LOG A SCHERMO
+// Scrive messaggi in verde in alto a sinistra sulla pagina.
+// Serve perché dentro la VR non si vedono né alert né console.
+// ============================================================
 const logBox = document.createElement('pre');
 logBox.style.cssText = 'position:fixed;top:0;left:0;color:#0f0;font-size:14px;z-index:10;margin:0';
 document.body.appendChild(logBox);
 function log(msg) { logBox.textContent += msg + '\n'; };
-log('main.js caricato - versione 12');
+log('main.js caricato - versione 13');
 
-let photoFiles = [];
-let currentIndex = 0;
-const EQ_W = 8192, EQ_H = 4570;
 
+// ============================================================
+// 3. STATO GENERALE
+// ============================================================
+let photoFiles = [];                  // i file scelti dal selettore
+let currentIndex = 0;                 // foto attualmente mostrata
+const EQ_W = 8192, EQ_H = 4570;       // dimensioni (pixel) del layer equirettangolare per i fisheye
+
+
+// ============================================================
+// 4. INTERFACCIA SULLA PAGINA (visibile prima di entrare in VR)
+// Selettore di file e casella "fisheye"
+// ============================================================
+
+// --- selettore di file ---
 const picker = document.createElement('input');
 picker.type = 'file';
 picker.accept = '.jpg,.jpeg,.png';
@@ -20,12 +40,13 @@ picker.style.cssText = 'position:fixed;top:60px;left:0;z-index:10;color:#fff';
 document.body.appendChild(picker);
 picker.addEventListener('change', () => {
   photoFiles = Array.from(picker.files);
-  photoFlags = photoFiles.map(() => fishBox.checked);
+  photoFlags = photoFiles.map(() => fishBox.checked);   // memorizza, per ogni foto, se la casella era spuntata
   currentIndex = 0;
   log('foto scelte: ' + photoFiles.length);
-  loadPhoto(0);
+  loadPhoto(0).catch(e => log('ERRORE foto: ' + e));
 });
 
+// --- casella "fisheye" (vale per tutte le foto scelte in quel momento) ---
 const fishBox = document.createElement('input');
 fishBox.type = 'checkbox';
 fishBox.style.cssText = 'position:fixed;top:60px;right:60px;z-index:10;transform:scale(2.5)';
@@ -34,18 +55,22 @@ const fishLabel = document.createElement('span');
 fishLabel.textContent = 'fisheye';
 fishLabel.style.cssText = 'position:fixed;top:60px;right:0;z-index:10;color:#fff;font-size:18px';
 document.body.appendChild(fishLabel);
-let photoFlags = [];
+let photoFlags = [];                  // un valore true/false per ogni foto scelta
 
 
+// ============================================================
+// 5. SCENA, TELECAMERA, RENDERER E MODALITA' VR
+// La scena di three.js ora è quasi vuota: le foto stanno nei layer
+// ============================================================
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 100);
-const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });   // alpha: true serve per vedere i layer dietro la scena
 renderer.setSize(window.innerWidth, window.innerHeight);
 document.body.appendChild(renderer.domElement);
 
 renderer.xr.enabled = true;
-renderer.xr.setFramebufferScaleFactor(2);
-renderer.xr.setFoveation(0);
+renderer.xr.setFramebufferScaleFactor(2);   // risoluzione interna della scena
+renderer.xr.setFoveation(0);                // foveazione spenta
 document.body.appendChild(VRButton.createButton(renderer, { optionalFeatures: ['local-floor', 'layers'] }));
 
 
@@ -55,35 +80,39 @@ camera.position.set(0, 1.6, 3);
 
 
 
+// ============================================================
+// 6. CARICAMENTO DI UNA FOTO
+// Decodifica il file scelto in un ImageBitmap (photoBitmap)
+// e ne ricorda dimensioni e tipo (normale / fisheye)
+// ============================================================
 let photoBitmap, photoW = 0, photoH = 0;
 let photoFisheye = false;
 async function loadPhoto(i) {
+  // decodifica; 'flipY' serve perché WebGL legge le righe al contrario
   let bmp = await createImageBitmap(photoFiles[i], { imageOrientation: 'flipY' });
+  // se un lato supera 8192 pixel (limite delle texture), riduce
   const s = Math.min(1, 8192 / Math.max(bmp.width, bmp.height));
   if (s < 1) {
     const r = await createImageBitmap(bmp, { resizeWidth: Math.round(bmp.width * s), resizeHeight: Math.round(bmp.height * s), resizeQuality: 'high' });
     bmp.close();
     bmp = r;
   }
+  // sostituisce la foto precedente e libera la sua memoria
   const old = photoBitmap;
   photoBitmap = bmp;
   photoW = bmp.width;
   photoH = bmp.height;
   if (old) old.close();
   photoFisheye = photoFlags[i];
-  if (photoFisheye) {
-    const tex = new THREE.Texture(bmp);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.needsUpdate = true;
-    if (fisheyeMat.uniforms.map.value) fisheyeMat.uniforms.map.value.dispose();
-    fisheyeMat.uniforms.map.value = tex;
-    fisheyeMat.uniforms.aspect.value = photoW / photoH;
-  }
-  fisheyeSphere.visible = false;
   log(photoFiles[i].name + ': ' + photoW + 'x' + photoH + (photoFisheye ? ' (FISHEYE)' : ''));
 }
 
 
+// ============================================================
+// 7. LAYER PER LE FOTO NORMALI (quad layer)
+// Un rettangolo piatto disegnato direttamente dal compositor.
+// Il lato lungo misura 6 metri, l'altro segue il rapporto della foto.
+// ============================================================
 let photoLayer, builtFor = null, building = false;
 async function buildLayer() {
   const session = renderer.xr.getSession();
@@ -98,6 +127,7 @@ async function buildLayer() {
     isStatic: true, layout: 'mono',
     transform: new XRRigidTransform(photoPos)
   });
+  // il nuovo layer va davanti agli altri; il vecchio viene tolto e distrutto
   const others = Array.from(session.renderState.layers).filter(l => l !== old);
   session.updateRenderState({ layers: [photoLayer, ...others] });
   if (old) old.destroy();
@@ -105,12 +135,14 @@ async function buildLayer() {
 }
 
 
-let layerRequested = false;
-let photoDrawn = false;
-const photoPos = { x: 0, y: 1.6, z: -6 };
+// ============================================================
+// 8. STATO DEI CONTROLLI E CAMBIO FOTO
+// ============================================================
+let photoDrawn = false;                      // true quando i pixel sono già stati copiati nel layer
+const photoPos = { x: 0, y: 1.6, z: -6 };    // posizione della foto (metri), modificata dalle levette
+const prevPressed = {};                      // stato precedente dei pulsanti, per reagire solo alla pressione
 
-const prevPressed = {};
-
+// passa alla foto successiva (d = 1) o precedente (d = -1), in modo circolare
 function changePhoto(d) {
   if (photoFiles.length < 2) return;
   currentIndex = (currentIndex + d + photoFiles.length) % photoFiles.length;
@@ -119,44 +151,13 @@ function changePhoto(d) {
 }
 
 
-const fisheyeMat = new THREE.ShaderMaterial({
-  side: THREE.BackSide,
-  uniforms: {
-    map: { value: null },
-    thetaMax: { value: 95 * Math.PI / 180 },
-    aspect: { value: 1.5 }
-  },
-  vertexShader: `
-    varying vec3 vDir;
-    void main() {
-      vDir = position;
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-    }`,
-  fragmentShader: `
-    uniform sampler2D map;
-    uniform float thetaMax;
-    uniform float aspect;
-    varying vec3 vDir;
-    void main() {
-      vec3 d = normalize(vDir);
-      float theta = acos(clamp(-d.z, -1.0, 1.0));
-      float l = length(d.xy);
-      vec2 dir = l > 1e-6 ? d.xy / l : vec2(0.0);
-      float halfDiag = 0.5 * sqrt(aspect * aspect + 1.0);
-      vec2 p = dir * (theta / thetaMax) * halfDiag;
-      vec2 uv = vec2(0.5 + p.x / aspect, 0.5 + p.y);
-      if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) discard;
-      gl_FragColor = vec4(texture2D(map, uv).rgb, 1.0);
-      #include <colorspace_fragment>
-    }`
-});
-const fisheyeSphere = new THREE.Mesh(new THREE.SphereGeometry(10, 64, 64), fisheyeMat);
-fisheyeSphere.position.set(0, 1.6, 0);
-fisheyeSphere.visible = false;
-scene.add(fisheyeSphere);
 
 
 
+// ============================================================
+// 10. LAYER EQUIRETTANGOLARE PER LE FOTO FISHEYE
+// Una cupola di 190 x 106 gradi attorno a te, disegnata dal compositor.
+// ============================================================
 async function buildEquirectLayer() {
   const session = renderer.xr.getSession();
   const glBinding = renderer.xr.getBinding();
@@ -167,10 +168,10 @@ async function buildEquirectLayer() {
     space: refSpace,
     viewPixelWidth: EQ_W, viewPixelHeight: EQ_H,
     isStatic: true, layout: 'mono',
-    radius: 0,
-    centralHorizontalAngle: 190 * deg,
-    upperVerticalAngle: 53 * deg,
-    lowerVerticalAngle: -53 * deg,
+    radius: 0,                              // 0 = sfera a distanza infinita
+    centralHorizontalAngle: 190 * deg,      // ampiezza orizzontale
+    upperVerticalAngle: 53 * deg,           // limite superiore
+    lowerVerticalAngle: -53 * deg,          // limite inferiore
     transform: new XRRigidTransform({ x: 0, y: 1.6, z: 0 })
   });
   const others = Array.from(session.renderState.layers).filter(l => l !== old);
@@ -182,9 +183,17 @@ async function buildEquirectLayer() {
 
 
 
+// ============================================================
+// 11. CONVERSIONE FISHEYE -> EQUIRETTANGOLARE
+// Usa un canvas nascosto con un suo contesto WebGL: per ogni pixel
+// dell'immagine di uscita calcola la direzione (azimut, elevazione),
+// la trasforma nel punto del fisheye (proiezione equidistante,
+// 190 gradi sulla diagonale) e legge quel pixel.
+// ============================================================
 function fisheyeToEquirect(bmp, W, H, azSpan, elUp, elLow) {
   const canvas = new OffscreenCanvas(W, H);
   const g = canvas.getContext('webgl2', { antialias: false, preserveDrawingBuffer: true });
+  // --- compilazione degli shader ---
   const compile = (type, src) => {
     const s = g.createShader(type);
     g.shaderSource(s, src);
@@ -219,12 +228,16 @@ function fisheyeToEquirect(bmp, W, H, azSpan, elUp, elLow) {
   g.linkProgram(prog);
   if (!g.getProgramParameter(prog, g.LINK_STATUS)) throw new Error(g.getProgramInfoLog(prog));
   g.useProgram(prog);
+
+  // --- un rettangolo che copre tutto il canvas ---
   const buf = g.createBuffer();
   g.bindBuffer(g.ARRAY_BUFFER, buf);
   g.bufferData(g.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), g.STATIC_DRAW);
   const loc = g.getAttribLocation(prog, 'p');
   g.enableVertexAttribArray(loc);
   g.vertexAttribPointer(loc, 2, g.FLOAT, false, 0, 0);
+
+  // --- la foto fisheye come texture ---
   const tex = g.createTexture();
   g.bindTexture(g.TEXTURE_2D, tex);
   g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, bmp);
@@ -232,8 +245,10 @@ function fisheyeToEquirect(bmp, W, H, azSpan, elUp, elLow) {
   g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MAG_FILTER, g.LINEAR);
   g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE);
   g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE);
+
+  // --- parametri dello shader e disegno ---
   g.uniform1i(g.getUniformLocation(prog, 'map'), 0);
-  g.uniform1f(g.getUniformLocation(prog, 'thetaMax'), 95 * Math.PI / 180);
+  g.uniform1f(g.getUniformLocation(prog, 'thetaMax'), 95 * Math.PI / 180);   // metà dell'angolo diagonale della lente
   g.uniform1f(g.getUniformLocation(prog, 'aspect'), bmp.width / bmp.height);
   g.uniform1f(g.getUniformLocation(prog, 'azSpan'), azSpan);
   g.uniform1f(g.getUniformLocation(prog, 'elUp'), elUp);
@@ -247,7 +262,11 @@ function fisheyeToEquirect(bmp, W, H, azSpan, elUp, elLow) {
 
 
 
+// ============================================================
+// 12. CICLO PRINCIPALE (si ripete a ogni frame, circa 90 volte al secondo)
+// ============================================================
 function animate(time, frame) {
+  // --- 12a. quando c'è una foto nuova, costruisce il layer adatto ---
   if (renderer.xr.isPresenting && photoBitmap && photoBitmap !== builtFor && !building) {
     building = true;
     builtFor = photoBitmap;
@@ -256,6 +275,8 @@ function animate(time, frame) {
       .finally(() => { building = false; });
   }
 
+
+  // --- 12b. copia i pixel nel layer (una volta sola per ogni foto) ---
   if (photoLayer && photoBitmap && frame && !photoDrawn) {
     photoDrawn = true;
     try {
@@ -263,20 +284,30 @@ function animate(time, frame) {
       const sub = renderer.xr.getBinding().getSubImage(photoLayer, frame);
       gl.bindTexture(gl.TEXTURE_2D, sub.colorTexture);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-      const deg = Math.PI / 180;
-      const c = fisheyeToEquirect(photoBitmap, EQ_W, EQ_H, 190 * deg, 53 * deg, -53 * deg);
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, EQ_W, EQ_H, gl.RGBA, gl.UNSIGNED_BYTE, c);
-      const loseExt = c.getContext('webgl2').getExtension('WEBGL_lose_context');
-      if (loseExt) loseExt.loseContext();
+
+      if (photoFisheye) {
+        const deg = Math.PI / 180;
+        const c = fisheyeToEquirect(photoBitmap, EQ_W, EQ_H, 190 * deg, 53 * deg, -53 * deg);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, EQ_W, EQ_H, gl.RGBA, gl.UNSIGNED_BYTE, c);
+        // libera subito la memoria del canvas di conversione
+        const loseExt = c.getContext('webgl2').getExtension('WEBGL_lose_context');
+        if (loseExt) loseExt.loseContext();
+      } else {
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, photoBitmap);
+      }
+
       log('texture ' + sub.colorTextureWidth + 'x' + sub.colorTextureHeight + ' errore GL ' + gl.getError());
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
       log('foto disegnata');
     } catch (e) { log('ERRORE disegno: ' + e); }
   }
 
+
+  // --- 12c. controlli dei controller ---
   const xrSession = renderer.xr.getSession();
   if (xrSession) {
     for (const src of xrSession.inputSources) {
+      // controller destro: levetta su/giù = avvicina/allontana; tasto 4 (X/A) = ricentra
       if (src.handedness === 'right' && src.gamepad) {
         const dz = src.gamepad.axes[3];
         if (Math.abs(dz) > 0.15) photoPos.z -= dz * 0.03;
@@ -287,6 +318,7 @@ function animate(time, frame) {
         }
       }
 
+      // controller sinistro: levetta = sposta a destra/sinistra e in alto/basso
       if (src.handedness === 'left' && src.gamepad) {
         const dx = src.gamepad.axes[2];
         const dy = src.gamepad.axes[3];
@@ -295,6 +327,7 @@ function animate(time, frame) {
 
       }
 
+      // tasto 5 (B a destra, Y a sinistra): foto successiva / precedente
       if (src.gamepad) {
         const b = src.gamepad.buttons[5];
         const down = !!(b && b.pressed);
@@ -306,13 +339,19 @@ function animate(time, frame) {
   }
 
 
+  // --- 12d. applica la posizione corrente al layer ---
   if (photoLayer) {
     photoLayer.transform = new XRRigidTransform(photoPos);
   }
 
+
+  // --- 12e. disegna la scena di three.js (quasi vuota) ---
   renderer.render(scene, camera);
 }
 
 
 
+// ============================================================
+// 13. AVVIO DEL CICLO
+// ============================================================
 renderer.setAnimationLoop(animate);
