@@ -15,7 +15,7 @@ const logBox = document.createElement('pre');
 logBox.style.cssText = 'position:fixed;top:0;left:0;color:#0f0;font-size:14px;z-index:10;margin:0';
 document.body.appendChild(logBox);
 function log(msg) { logBox.textContent += msg + '\n'; };
-log('main.js caricato - versione 13');
+log('main.js caricato - versione 14');
 
 
 // ============================================================
@@ -208,6 +208,31 @@ function fisheyeToEquirect(bmp, W, H, azSpan, elUp, elLow) {
     void main() { uv = p * 0.5 + 0.5; gl_Position = vec4(p, 0.0, 1.0); }`));
   g.attachShader(prog, compile(g.FRAGMENT_SHADER, `#version 300 es
     precision highp float;
+        precision highp int;
+    vec4 catmull(float t) {
+      float t2 = t * t, t3 = t2 * t;
+      return vec4(
+        -0.5 * t3 + t2 - 0.5 * t,
+         1.5 * t3 - 2.5 * t2 + 1.0,
+        -1.5 * t3 + 2.0 * t2 + 0.5 * t,
+         0.5 * t3 - 0.5 * t2);
+    }
+    vec3 sampleBicubic(sampler2D tex, vec2 uv) {
+      ivec2 size = textureSize(tex, 0);
+      vec2 px = uv * vec2(size) - 0.5;
+      vec2 f = fract(px);
+      ivec2 i = ivec2(floor(px));
+      vec4 wx = catmull(f.x);
+      vec4 wy = catmull(f.y);
+      vec3 c = vec3(0.0);
+      for (int y = 0; y < 4; y++) {
+      for (int x = 0; x < 4; x++) {
+      ivec2 p = clamp(i + ivec2(x - 1, y - 1), ivec2(0), size - 1);
+          c += texelFetch(tex, p, 0).rgb * wx[x] * wy[y];
+        }
+      }
+      return c;
+    }
     uniform sampler2D map;
     uniform float thetaMax, aspect, azSpan, elUp, elLow;
     in vec2 uv;
@@ -223,7 +248,7 @@ function fisheyeToEquirect(bmp, W, H, azSpan, elUp, elLow) {
       vec2 q = dir * (theta / thetaMax) * halfDiag;
       vec2 s = vec2(0.5 + q.x / aspect, 0.5 + q.y);
       if (s.x < 0.0 || s.x > 1.0 || s.y < 0.0 || s.y > 1.0) { outColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
-      outColor = vec4(texture(map, s).rgb, 1.0);
+      outColor = vec4(clamp(sampleBicubic(map, s), 0.0, 1.0), 1.0);
     }`));
   g.linkProgram(prog);
   if (!g.getProgramParameter(prog, g.LINK_STATUS)) throw new Error(g.getProgramInfoLog(prog));
