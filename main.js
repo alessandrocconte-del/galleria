@@ -12,10 +12,13 @@ import { VRButton } from 'three/addons/webxr/VRButton.js';
 // Serve perché dentro la VR non si vedono né alert né console.
 // ============================================================
 const logBox = document.createElement('pre');
-logBox.style.cssText = 'position:fixed;top:0;left:0;color:#0f0;font-size:14px;z-index:10;margin:0';
+logBox.style.cssText = 'position:fixed;bottom:0;left:0;color:#0f0;font-size:14px;z-index:10;margin:0';
 document.body.appendChild(logBox);
-function log(msg) { logBox.textContent += msg + '\n'; };
-log('main.js caricato - versione 16');
+function log(msg) {
+  const lines = (logBox.textContent + msg + '\n').split('\n');
+  logBox.textContent = lines.slice(-9).join('\n');
+}
+log('main.js caricato - versione 17');
 
 
 // ============================================================
@@ -37,9 +40,10 @@ const picker = document.createElement('input');
 picker.type = 'file';
 // picker.accept = '.jpg,.jpeg,.png';
 picker.multiple = true;
-picker.style.cssText = 'position:fixed;top:60px;left:0;z-index:10;color:#fff';
+picker.style.cssText = 'position:fixed;top:60px;left:0;z-index:10;color:#fff; transform: scale(2); transform-origin:left top';
 document.body.appendChild(picker);
 picker.addEventListener('change', () => {
+  logBox.textContent = ''
   photoFiles = Array.from(picker.files);
   photoFlags = photoFiles.map(() => fishBox.checked);   // memorizza, per ogni foto, se la casella era spuntata
   currentIndex = 0;
@@ -143,7 +147,7 @@ let photoDrawn = false;                      // true quando i pixel sono già st
 const photoPos = { x: 0, y: 1.6, z: -6 };    // posizione della foto (metri), modificata dalle levette
 const prevPressed = {};                      // stato precedente dei pulsanti, per reagire solo alla pressione
 const prevStick = {};
-const prevAny = {};
+
 
 // passa alla foto successiva (d = 1) o precedente (d = -1), in modo circolare
 function changePhoto(d) {
@@ -333,13 +337,6 @@ function animate(time, frame) {
   const xrSession = renderer.xr.getSession();
   if (xrSession) {
     for (const src of xrSession.inputSources) {
-      if (src.gamepad) {
-        src.gamepad.buttons.forEach((bt, k) => {
-          const key = src.handedness + ' ' + k;
-          if (bt.pressed && !prevAny[key]) log('tasto ' + key);
-          prevAny[key] = bt.pressed;
-        });
-      }
       // controller destro: levetta su/giù = avvicina/allontana; tasto 4 (X/A) = ricentra
       if (src.handedness === 'right' && src.gamepad) {
         const dz = src.gamepad.axes[3];
