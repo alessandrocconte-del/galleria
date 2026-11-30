@@ -18,7 +18,7 @@ function log(msg) {
   const lines = (logBox.textContent + msg + '\n').split('\n');
   logBox.textContent = lines.slice(-9).join('\n');
 }
-log('main.js caricato - versione 17');
+log('main.js caricato - versione 18');
 
 
 // ============================================================
@@ -175,7 +175,8 @@ async function buildEquirectLayer() {
   photoLayer = glBinding.createEquirectLayer({
     space: refSpace,
     viewPixelWidth: EQ_W, viewPixelHeight: EQ_H,
-    isStatic: true, layout: STEREO_TEST ? 'stereo-top-bottom' : 'mono',
+    isStatic: true, layout: STEREO_TEST ? 'stereo' : 'mono',
+    textureType: STEREO_TEST ? 'texture-array' : 'texture',
     radius: 0,                              // 0 = sfera a distanza infinita
     centralHorizontalAngle: 190 * deg,      // ampiezza orizzontale
     upperVerticalAngle: 53 * deg,           // limite superiore
@@ -306,13 +307,12 @@ function drawStereoTest(frame) {
     g2.fillStyle = '#ffffff';
     g2.font = '1200px sans-serif';
     g2.fillText(letter, v.width / 2 - 400, v.height / 2 + 400);
-    gl.bindTexture(gl.TEXTURE_2D, sub.colorTexture);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, v.x, v.y, v.width, v.height, gl.RGBA, gl.UNSIGNED_BYTE, c);
-    log(eye + ' pos ' + v.x + ',' + v.y + ' dim ' + v.width + 'x' + v.height + ' tex ' + sub.colorTextureWidth + 'x' + sub.colorTextureHeight + ' GL ' + gl.getError());
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, sub.colorTexture);
+    gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, v.x, v.y, sub.imageIndex || 0, v.width, v.height, 1, gl.RGBA, gl.UNSIGNED_BYTE, c);
+    log(eye + ' pos ' + v.x + ',' + v.y + ' dim ' + v.width + 'x' + v.height + ' tex ' + sub.colorTextureWidth + 'x' + sub.colorTextureHeight + ' idx ' + sub.imageIndex + ' GL ' + gl.getError());
   }
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
 }
-
 
 
 
