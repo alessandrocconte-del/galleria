@@ -18,7 +18,7 @@ function log(msg) {
   const lines = (logBox.textContent + msg + '\n').split('\n');
   logBox.textContent = lines.slice(-9).join('\n');
 }
-log('main.js caricato - versione 18');
+log('main.js caricato - versione 19');
 
 
 // ============================================================
@@ -27,7 +27,7 @@ log('main.js caricato - versione 18');
 let photoFiles = [];                  // i file scelti dal selettore
 let currentIndex = 0;                 // foto attualmente mostrata
 const EQ_W = 8192, EQ_H = 4570;       // dimensioni (pixel) del layer equirettangolare per i fisheye
-const STEREO_TEST = true;
+
 
 
 
@@ -47,6 +47,7 @@ picker.addEventListener('change', () => {
   logBox.textContent = ''
   photoFiles = Array.from(picker.files);
   photoFlags = photoFiles.map(() => fishBox.checked);   // memorizza, per ogni foto, se la casella era spuntata
+  photoStereoFlags = photoFiles.map(() => stereoBox.checked);
   currentIndex = 0;
   log('foto scelte: ' + photoFiles.length);
   loadPhoto(0).catch(e => log('ERRORE foto: ' + e));
@@ -62,6 +63,17 @@ fishLabel.textContent = 'fisheye';
 fishLabel.style.cssText = 'position:fixed;top:60px;right:0;z-index:10;color:#fff;font-size:18px';
 document.body.appendChild(fishLabel);
 let photoFlags = [];                  // un valore true/false per ogni foto scelta
+
+// --- casella "stereo" (file sopra-sotto: sopra occhio sinistro, sotto destro) ---
+const stereoBox = document.createElement('input');
+stereoBox.type = 'checkbox';
+stereoBox.style.cssText = 'position:fixed;top:110px;right:60px;z-index:10;transform:scale(2.5)';
+document.body.appendChild(stereoBox);
+const stereoLabel = document.createElement('span');
+stereoLabel.textContent = 'stereo';
+stereoLabel.style.cssText = 'position:fixed;top:110px;right:0;z-index:10;color:#fff;font-size:18px';
+document.body.appendChild(stereoLabel);
+let photoStereoFlags = [];            // true/false per ogni foto: file sopra-sotto
 
 
 // ============================================================
@@ -89,29 +101,44 @@ camera.position.set(0, 1.6, 3);
 // ============================================================
 // 6. CARICAMENTO DI UNA FOTO
 // Decodifica il file scelto in un ImageBitmap (photoBitmap)
-// e ne ricorda dimensioni e tipo (normale / fisheye)
+// Se è stereo (sopra-sotto) lo taglia a metà: photoBitmap = occhio sinistro, photoBitmapR = destro
 // ============================================================
-let photoBitmap, photoW = 0, photoH = 0;
-let photoFisheye = false;
+let photoBitmap, photoBitmapR, photoW = 0, photoH = 0;
+let photoFisheye = false, photoStereo = false;
 async function loadPhoto(i) {
-  // decodifica; 'flipY' serve perché WebGL legge le righe al contrario
-  let bmp = await createImageBitmap(photoFiles[i], { imageOrientation: 'flipY' });
-  // se un lato supera 8192 pixel (limite delle texture), riduce
-  const s = Math.min(1, 8192 / Math.max(bmp.width, bmp.height));
-  if (s < 1) {
-    const r = await createImageBitmap(bmp, { resizeWidth: Math.round(bmp.width * s), resizeHeight: Math.round(bmp.height * s), resizeQuality: 'high' });
-    bmp.close();
-    bmp = r;
+  const stereo = photoStereoFlags[i];
+  let bmp, bmpR = null;
+  if (stereo) {
+    // nessuna riduzione: si taglia il file in due metà esatte
+    const full = await createImageBitmap(photoFiles[i]);
+    const hh = Math.floor(full.height / 2);
+    bmp = await createImageBitmap(full, 0, 0, full.width, hh, { imageOrientation: 'flipY' });
+    bmpR = await createImageBitmap(full, 0, hh, full.width, hh, { imageOrientation: 'flipY' });
+    full.close();
+  } else {
+    // decodifica; 'flipY' serve perché WebGL legge le righe al contrario
+    bmp = await createImageBitmap(photoFiles[i], { imageOrientation: 'flipY' });
+    // se un lato supera 8192 pixel (limite delle texture), riduce
+    const s = Math.min(1, 8192 / Math.max(bmp.width, bmp.height));
+    if (s < 1) {
+      const r = await createImageBitmap(bmp, { resizeWidth: Math.round(bmp.width * s), resizeHeight: Math.round(bmp.height * s), resizeQuality: 'high' });
+      bmp.close();
+      bmp = r;
+    }
   }
   // sostituisce la foto precedente e libera la sua memoria
-  const old = photoBitmap;
+  const old = photoBitmap, oldR = photoBitmapR;
   photoBitmap = bmp;
+  photoBitmapR = bmpR;
   photoW = bmp.width;
   photoH = bmp.height;
   if (old) old.close();
+  if (oldR) oldR.close();
   photoFisheye = photoFlags[i];
-  log(photoFiles[i].name + ': ' + photoW + 'x' + photoH + (photoFisheye ? ' (FISHEYE)' : ''));
+  photoStereo = stereo;
+  log(photoFiles[i].name + ': ' + photoW + 'x' + photoH + (stereo ? ' per occhio' : '') + (photoFisheye ? ' (FISHEYE)' : '') + (stereo ? ' (STEREO)' : ''));
 }
+
 
 
 // ============================================================
@@ -175,8 +202,8 @@ async function buildEquirectLayer() {
   photoLayer = glBinding.createEquirectLayer({
     space: refSpace,
     viewPixelWidth: EQ_W, viewPixelHeight: EQ_H,
-    isStatic: true, layout: STEREO_TEST ? 'stereo' : 'mono',
-    textureType: STEREO_TEST ? 'texture-array' : 'texture',
+    isStatic: true, layout: photoStereo ? 'stereo' : 'mono',
+    textureType: photoStereo ? 'texture-array' : 'texture',
     radius: 0,                              // 0 = sfera a distanza infinita
     centralHorizontalAngle: 190 * deg,      // ampiezza orizzontale
     upperVerticalAngle: 53 * deg,           // limite superiore
@@ -293,26 +320,6 @@ function fisheyeToEquirect(bmp, W, H, azSpan, elUp, elLow) {
 }
 
 
-function drawStereoTest(frame) {
-  const gl = renderer.getContext();
-  const binding = renderer.xr.getBinding();
-  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-  for (const [eye, color, letter] of [['left', '#c0392b', 'L'], ['right', '#2980b9', 'R']]) {
-    const sub = binding.getSubImage(photoLayer, frame, eye);
-    const v = sub.viewport;
-    const c = new OffscreenCanvas(v.width, v.height);
-    const g2 = c.getContext('2d');
-    g2.fillStyle = color;
-    g2.fillRect(0, 0, v.width, v.height);
-    g2.fillStyle = '#ffffff';
-    g2.font = '1200px sans-serif';
-    g2.fillText(letter, v.width / 2 - 400, v.height / 2 + 400);
-    gl.bindTexture(gl.TEXTURE_2D_ARRAY, sub.colorTexture);
-    gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, v.x, v.y, sub.imageIndex || 0, v.width, v.height, 1, gl.RGBA, gl.UNSIGNED_BYTE, c);
-    log(eye + ' pos ' + v.x + ',' + v.y + ' dim ' + v.width + 'x' + v.height + ' tex ' + sub.colorTextureWidth + 'x' + sub.colorTextureHeight + ' idx ' + sub.imageIndex + ' GL ' + gl.getError());
-  }
-  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-}
 
 
 
@@ -330,28 +337,40 @@ function animate(time, frame) {
   }
 
 
+
   // --- 12b. copia i pixel nel layer (una volta sola per ogni foto) ---
-  if (STEREO_TEST && photoFisheye && photoLayer && frame && !photoDrawn) {
-    photoDrawn = true;
-    try { drawStereoTest(frame); log('test stereo disegnato'); } catch (e) { log('ERRORE test: ' + e); }
-  }
   if (photoLayer && photoBitmap && frame && !photoDrawn) {
     photoDrawn = true;
     try {
       const gl = renderer.getContext();
-      const sub = renderer.xr.getBinding().getSubImage(photoLayer, frame);
-      gl.bindTexture(gl.TEXTURE_2D, sub.colorTexture);
+      const binding = renderer.xr.getBinding();
+      const deg = Math.PI / 180;
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
 
-      if (photoFisheye) {
-        const deg = Math.PI / 180;
-        const c = fisheyeToEquirect(photoBitmap, EQ_W, EQ_H, 190 * deg, 53 * deg, -53 * deg);
-        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, EQ_W, EQ_H, gl.RGBA, gl.UNSIGNED_BYTE, c);
-        // libera subito la memoria del canvas di conversione
-        const loseExt = c.getContext('webgl2').getExtension('WEBGL_lose_context');
-        if (loseExt) loseExt.loseContext();
+      if (photoFisheye && photoStereo) {
+        // due occhi: ognuno convertito da fisheye e scritto nel suo strato del layer
+        for (const [eye, bmp] of [['left', photoBitmap], ['right', photoBitmapR]]) {
+          const sub = binding.getSubImage(photoLayer, frame, eye);
+          const v = sub.viewport;
+          const c = fisheyeToEquirect(bmp, EQ_W, EQ_H, 190 * deg, 53 * deg, -53 * deg);
+          gl.bindTexture(gl.TEXTURE_2D_ARRAY, sub.colorTexture);
+          gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, v.x, v.y, sub.imageIndex || 0, EQ_W, EQ_H, 1, gl.RGBA, gl.UNSIGNED_BYTE, c);
+          const loseExt = c.getContext('webgl2').getExtension('WEBGL_lose_context');
+          if (loseExt) loseExt.loseContext();
+          log(eye + ' idx ' + sub.imageIndex + ' GL ' + gl.getError());
+        }
       } else {
-        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, photoBitmap);
+        const sub = binding.getSubImage(photoLayer, frame);
+        gl.bindTexture(gl.TEXTURE_2D, sub.colorTexture);
+        if (photoFisheye) {
+          const c = fisheyeToEquirect(photoBitmap, EQ_W, EQ_H, 190 * deg, 53 * deg, -53 * deg);
+          gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, EQ_W, EQ_H, gl.RGBA, gl.UNSIGNED_BYTE, c);
+          // libera subito la memoria del canvas di conversione
+          const loseExt = c.getContext('webgl2').getExtension('WEBGL_lose_context');
+          if (loseExt) loseExt.loseContext();
+        } else {
+          gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, photoBitmap);
+        }
       }
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
       log('foto disegnata');
