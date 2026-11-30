@@ -15,7 +15,7 @@ const logBox = document.createElement('pre');
 logBox.style.cssText = 'position:fixed;top:0;left:0;color:#0f0;font-size:14px;z-index:10;margin:0';
 document.body.appendChild(logBox);
 function log(msg) { logBox.textContent += msg + '\n'; };
-log('main.js caricato - versione 15');
+log('main.js caricato - versione 16');
 
 
 // ============================================================
@@ -24,6 +24,7 @@ log('main.js caricato - versione 15');
 let photoFiles = [];                  // i file scelti dal selettore
 let currentIndex = 0;                 // foto attualmente mostrata
 const EQ_W = 8192, EQ_H = 4570;       // dimensioni (pixel) del layer equirettangolare per i fisheye
+
 
 
 // ============================================================
@@ -141,6 +142,8 @@ async function buildLayer() {
 let photoDrawn = false;                      // true quando i pixel sono già stati copiati nel layer
 const photoPos = { x: 0, y: 1.6, z: -6 };    // posizione della foto (metri), modificata dalle levette
 const prevPressed = {};                      // stato precedente dei pulsanti, per reagire solo alla pressione
+const prevStick = {};
+const prevAny = {};
 
 // passa alla foto successiva (d = 1) o precedente (d = -1), in modo circolare
 function changePhoto(d) {
@@ -330,6 +333,13 @@ function animate(time, frame) {
   const xrSession = renderer.xr.getSession();
   if (xrSession) {
     for (const src of xrSession.inputSources) {
+      if (src.gamepad) {
+        src.gamepad.buttons.forEach((bt, k) => {
+          const key = src.handedness + ' ' + k;
+          if (bt.pressed && !prevAny[key]) log('tasto ' + key);
+          prevAny[key] = bt.pressed;
+        });
+      }
       // controller destro: levetta su/giù = avvicina/allontana; tasto 4 (X/A) = ricentra
       if (src.handedness === 'right' && src.gamepad) {
         const dz = src.gamepad.axes[3];
@@ -356,6 +366,10 @@ function animate(time, frame) {
         const down = !!(b && b.pressed);
         if (down && !prevPressed[src.handedness]) changePhoto(src.handedness === 'right' ? 1 : -1);
         prevPressed[src.handedness] = down;
+        const st = src.gamepad.buttons[3];
+        const stDown = !!(st && st.pressed);
+        if (stDown && !prevStick[src.handedness] && src.handedness === 'right') xrSession.end();
+        prevStick[src.handedness] = stDown;
       }
 
     }
@@ -377,4 +391,9 @@ function animate(time, frame) {
 // ============================================================
 // 13. AVVIO DEL CICLO
 // ============================================================
+renderer.xr.addEventListener('sessionend', () => {
+  photoLayer = undefined;
+  builtFor = null;
+  photoDrawn = false;
+});
 renderer.setAnimationLoop(animate);
