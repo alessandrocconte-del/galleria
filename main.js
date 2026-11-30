@@ -27,6 +27,7 @@ log('main.js caricato - versione 17');
 let photoFiles = [];                  // i file scelti dal selettore
 let currentIndex = 0;                 // foto attualmente mostrata
 const EQ_W = 8192, EQ_H = 4570;       // dimensioni (pixel) del layer equirettangolare per i fisheye
+const STEREO_TEST = true;
 
 
 
@@ -174,7 +175,7 @@ async function buildEquirectLayer() {
   photoLayer = glBinding.createEquirectLayer({
     space: refSpace,
     viewPixelWidth: EQ_W, viewPixelHeight: EQ_H,
-    isStatic: true, layout: 'mono',
+    isStatic: true, layout: STEREO_TEST ? 'stereo-top-bottom' : 'mono',
     radius: 0,                              // 0 = sfera a distanza infinita
     centralHorizontalAngle: 190 * deg,      // ampiezza orizzontale
     upperVerticalAngle: 53 * deg,           // limite superiore
@@ -291,6 +292,27 @@ function fisheyeToEquirect(bmp, W, H, azSpan, elUp, elLow) {
 }
 
 
+function drawStereoTest(frame) {
+  const gl = renderer.getContext();
+  const binding = renderer.xr.getBinding();
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  for (const [eye, color, letter] of [['left', '#c0392b', 'L'], ['right', '#2980b9', 'R']]) {
+    const sub = binding.getSubImage(photoLayer, frame, eye);
+    const v = sub.viewport;
+    const c = new OffscreenCanvas(v.width, v.height);
+    const g2 = c.getContext('2d');
+    g2.fillStyle = color;
+    g2.fillRect(0, 0, v.width, v.height);
+    g2.fillStyle = '#ffffff';
+    g2.font = '1200px sans-serif';
+    g2.fillText(letter, v.width / 2 - 400, v.height / 2 + 400);
+    gl.bindTexture(gl.TEXTURE_2D, sub.colorTexture);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, v.x, v.y, v.width, v.height, gl.RGBA, gl.UNSIGNED_BYTE, c);
+    log(eye + ' pos ' + v.x + ',' + v.y + ' dim ' + v.width + 'x' + v.height + ' tex ' + sub.colorTextureWidth + 'x' + sub.colorTextureHeight + ' GL ' + gl.getError());
+  }
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+}
+
 
 
 
@@ -309,6 +331,10 @@ function animate(time, frame) {
 
 
   // --- 12b. copia i pixel nel layer (una volta sola per ogni foto) ---
+  if (STEREO_TEST && photoFisheye && photoLayer && frame && !photoDrawn) {
+    photoDrawn = true;
+    try { drawStereoTest(frame); log('test stereo disegnato'); } catch (e) { log('ERRORE test: ' + e); }
+  }
   if (photoLayer && photoBitmap && frame && !photoDrawn) {
     photoDrawn = true;
     try {
