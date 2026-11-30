@@ -15,7 +15,7 @@ const logBox = document.createElement('pre');
 logBox.style.cssText = 'position:fixed;top:0;left:0;color:#0f0;font-size:14px;z-index:10;margin:0';
 document.body.appendChild(logBox);
 function log(msg) { logBox.textContent += msg + '\n'; };
-log('main.js caricato - versione 14');
+log('main.js caricato - versione 15');
 
 
 // ============================================================
@@ -34,7 +34,7 @@ const EQ_W = 8192, EQ_H = 4570;       // dimensioni (pixel) del layer equirettan
 // --- selettore di file ---
 const picker = document.createElement('input');
 picker.type = 'file';
-picker.accept = '.jpg,.jpeg,.png';
+// picker.accept = '.jpg,.jpeg,.png';
 picker.multiple = true;
 picker.style.cssText = 'position:fixed;top:60px;left:0;z-index:10;color:#fff';
 document.body.appendChild(picker);
@@ -320,8 +320,6 @@ function animate(time, frame) {
       } else {
         gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, photoBitmap);
       }
-
-      log('texture ' + sub.colorTextureWidth + 'x' + sub.colorTextureHeight + ' errore GL ' + gl.getError());
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
       log('foto disegnata');
     } catch (e) { log('ERRORE disegno: ' + e); }
