@@ -167,6 +167,7 @@ async function buildLayer() {
     textureType: photoStereo ? 'texture-array' : 'texture',
     transform: new XRRigidTransform(photoPos)
   });
+  log('quad ' + photoLayer.width.toFixed(2) + ' x ' + photoLayer.height.toFixed(2) + ' m, z ' + photoPos.z);
   // il nuovo layer va davanti agli altri; il vecchio viene tolto e distrutto
   const others = Array.from(session.renderState.layers).filter(l => l !== old);
   session.updateRenderState({ layers: [photoLayer, ...others] });
