@@ -18,7 +18,7 @@ function log(msg) {
   const lines = (logBox.textContent + msg + '\n').split('\n');
   logBox.textContent = lines.slice(-9).join('\n');
 }
-log('main.js caricato - versione 22');
+log('main.js caricato - versione 23');
 
 
 // ============================================================
@@ -155,7 +155,7 @@ async function buildLayer() {
   const refSpace = await session.requestReferenceSpace('local-floor');
   const k = 6 / Math.max(photoW, photoH);
   // stereo: posizione fissa; tornando a una foto normale, rimette la distanza di partenza
-  if (photoStereo) Object.assign(photoPos, { x: 0, y: 1.6, z: -2.2 });
+  if (photoStereo) Object.assign(photoPos, { x: 0, z: -5.5 });
   else if (lastBuiltStereo) Object.assign(photoPos, { x: 0, y: 1.6, z: -6 });
   lastBuiltStereo = photoStereo;
   const old = photoLayer;
@@ -424,11 +424,11 @@ function animate(time, frame) {
 
       // controller sinistro: levetta = sposta a destra/sinistra e in alto/basso
       if (src.handedness === 'left' && src.gamepad) {
+        const dy = src.gamepad.axes[3];
+        if (Math.abs(dy) > 0.15) photoPos.y += dy * 0.03;
         if (!photoStereo) {
           const dx = src.gamepad.axes[2];
-          const dy = src.gamepad.axes[3];
           if (Math.abs(dx) > 0.15) photoPos.x -= dx * 0.03;
-          if (Math.abs(dy) > 0.15) photoPos.y += dy * 0.03;
         }
       }
 
