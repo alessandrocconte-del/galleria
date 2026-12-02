@@ -18,7 +18,7 @@ function log(msg) {
   const lines = (logBox.textContent + msg + '\n').split('\n');
   logBox.textContent = lines.slice(-9).join('\n');
 }
-log('main.js caricato - versione 19');
+log('main.js caricato - versione 20');
 
 
 // ============================================================
@@ -145,19 +145,26 @@ async function loadPhoto(i) {
 // 7. LAYER PER LE FOTO NORMALI (quad layer)
 // Un rettangolo piatto disegnato direttamente dal compositor.
 // Il lato lungo misura 6 metri, l'altro segue il rapporto della foto.
+// Foto stereo (9 mm): due immagini, distanza fissa 2,2 m (6 / 2,7272)
 // ============================================================
 let photoLayer, builtFor = null, building = false;
+let lastBuiltStereo = false;
 async function buildLayer() {
   const session = renderer.xr.getSession();
   const glBinding = renderer.xr.getBinding();
   const refSpace = await session.requestReferenceSpace('local-floor');
   const k = 6 / Math.max(photoW, photoH);
+  // stereo: posizione fissa; tornando a una foto normale, rimette la distanza di partenza
+  if (photoStereo) Object.assign(photoPos, { x: 0, y: 1.6, z: -2.2 });
+  else if (lastBuiltStereo) Object.assign(photoPos, { x: 0, y: 1.6, z: -6 });
+  lastBuiltStereo = photoStereo;
   const old = photoLayer;
   photoLayer = glBinding.createQuadLayer({
     space: refSpace,
     width: photoW * k, height: photoH * k,
     viewPixelWidth: photoW, viewPixelHeight: photoH,
-    isStatic: true, layout: 'mono',
+    isStatic: true, layout: photoStereo ? 'stereo' : 'mono',
+    textureType: photoStereo ? 'texture-array' : 'texture',
     transform: new XRRigidTransform(photoPos)
   });
   // il nuovo layer va davanti agli altri; il vecchio viene tolto e distrutto
@@ -166,6 +173,7 @@ async function buildLayer() {
   if (old) old.destroy();
   photoDrawn = false;
 }
+
 
 
 // ============================================================
@@ -359,6 +367,15 @@ function animate(time, frame) {
           if (loseExt) loseExt.loseContext();
           log(eye + ' idx ' + sub.imageIndex + ' GL ' + gl.getError());
         }
+      } else if (photoStereo) {
+        // foto stereo normale (9 mm): le due metà vanno dirette nello strato di ogni occhio
+        for (const [eye, bmp] of [['left', photoBitmap], ['right', photoBitmapR]]) {
+          const sub = binding.getSubImage(photoLayer, frame, eye);
+          const v = sub.viewport;
+          gl.bindTexture(gl.TEXTURE_2D_ARRAY, sub.colorTexture);
+          gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, v.x, v.y, sub.imageIndex || 0, bmp.width, bmp.height, 1, gl.RGBA, gl.UNSIGNED_BYTE, bmp);
+          log(eye + ' idx ' + sub.imageIndex + ' GL ' + gl.getError());
+        }
       } else {
         const sub = binding.getSubImage(photoLayer, frame);
         gl.bindTexture(gl.TEXTURE_2D, sub.colorTexture);
@@ -377,29 +394,31 @@ function animate(time, frame) {
     } catch (e) { log('ERRORE disegno: ' + e); }
   }
 
-
   // --- 12c. controlli dei controller ---
   const xrSession = renderer.xr.getSession();
   if (xrSession) {
     for (const src of xrSession.inputSources) {
       // controller destro: levetta su/giù = avvicina/allontana; tasto 4 (X/A) = ricentra
       if (src.handedness === 'right' && src.gamepad) {
-        const dz = src.gamepad.axes[3];
-        if (Math.abs(dz) > 0.15) photoPos.z -= dz * 0.03;
-        if (src.gamepad.buttons[4] && src.gamepad.buttons[4].pressed) {
-          photoPos.x = 0;
-          photoPos.y = 1.6;
-          photoPos.z = -6;
+        if (!photoStereo) {
+          const dz = src.gamepad.axes[3];
+          if (Math.abs(dz) > 0.15) photoPos.z -= dz * 0.03;
+          if (src.gamepad.buttons[4] && src.gamepad.buttons[4].pressed) {
+            photoPos.x = 0;
+            photoPos.y = 1.6;
+            photoPos.z = -6;
+          }
         }
       }
 
       // controller sinistro: levetta = sposta a destra/sinistra e in alto/basso
       if (src.handedness === 'left' && src.gamepad) {
-        const dx = src.gamepad.axes[2];
-        const dy = src.gamepad.axes[3];
-        if (Math.abs(dx) > 0.15) photoPos.x -= dx * 0.03;
-        if (Math.abs(dy) > 0.15) photoPos.y += dy * 0.03;
-
+        if (!photoStereo) {
+          const dx = src.gamepad.axes[2];
+          const dy = src.gamepad.axes[3];
+          if (Math.abs(dx) > 0.15) photoPos.x -= dx * 0.03;
+          if (Math.abs(dy) > 0.15) photoPos.y += dy * 0.03;
+        }
       }
 
       // tasto 5 (B a destra, Y a sinistra): foto successiva / precedente
@@ -413,7 +432,6 @@ function animate(time, frame) {
         if (stDown && !prevStick[src.handedness] && src.handedness === 'right') xrSession.end();
         prevStick[src.handedness] = stDown;
       }
-
     }
   }
 
@@ -439,3 +457,4 @@ renderer.xr.addEventListener('sessionend', () => {
   photoDrawn = false;
 });
 renderer.setAnimationLoop(animate);
+
