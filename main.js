@@ -18,7 +18,7 @@ function log(msg) {
   const lines = (logBox.textContent + msg + '\n').split('\n');
   logBox.textContent = lines.slice(-9).join('\n');
 }
-log('main.js caricato - versione 20');
+log('main.js caricato - versione 21');
 
 
 // ============================================================
@@ -409,7 +409,17 @@ function animate(time, frame) {
             photoPos.z = -6;
           }
         }
+        if (photoStereo) {
+          const bp = src.gamepad.buttons[4];
+          const d4 = !!(bp && bp.pressed);
+          if (d4 && !prevPressed.pos) {
+            const h = camera.position;
+            log('testa x ' + h.x.toFixed(2) + ' y ' + h.y.toFixed(2) + ' z ' + h.z.toFixed(2) + ' - distanza dal piano ' + (h.z - photoPos.z).toFixed(2) + ' m');
+          }
+          prevPressed.pos = d4;
+        }
       }
+
 
       // controller sinistro: levetta = sposta a destra/sinistra e in alto/basso
       if (src.handedness === 'left' && src.gamepad) {
