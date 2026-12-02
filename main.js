@@ -18,7 +18,7 @@ function log(msg) {
   const lines = (logBox.textContent + msg + '\n').split('\n');
   logBox.textContent = lines.slice(-9).join('\n');
 }
-log('main.js caricato - versione 23');
+log('main.js caricato - versione 24');
 
 
 // ============================================================
@@ -27,6 +27,7 @@ log('main.js caricato - versione 23');
 let photoFiles = [];                  // i file scelti dal selettore
 let currentIndex = 0;                 // foto attualmente mostrata
 const EQ_W = 8192, EQ_H = 4570;       // dimensioni (pixel) del layer equirettangolare per i fisheye
+let thetaMaxDeg = 95;                 // metà dell'angolo diagonale della lente (gradi)
 
 
 
@@ -318,7 +319,7 @@ function fisheyeToEquirect(bmp, W, H, azSpan, elUp, elLow) {
 
   // --- parametri dello shader e disegno ---
   g.uniform1i(g.getUniformLocation(prog, 'map'), 0);
-  g.uniform1f(g.getUniformLocation(prog, 'thetaMax'), 95 * Math.PI / 180);   // metà dell'angolo diagonale della lente
+  g.uniform1f(g.getUniformLocation(prog, 'thetaMax'), thetaMaxDeg * Math.PI / 180);   // metà dell'angolo diagonale della lente
   g.uniform1f(g.getUniformLocation(prog, 'aspect'), bmp.width / bmp.height);
   g.uniform1f(g.getUniformLocation(prog, 'azSpan'), azSpan);
   g.uniform1f(g.getUniformLocation(prog, 'elUp'), elUp);
@@ -401,71 +402,73 @@ function animate(time, frame) {
     for (const src of xrSession.inputSources) {
       // controller destro: levetta su/giù = avvicina/allontana; tasto 4 (X/A) = ricentra
       if (src.handedness === 'right' && src.gamepad) {
-        if (!photoStereo) {
-          const dz = src.gamepad.axes[3];
-          if (Math.abs(dz) > 0.15) photoPos.z -= dz * 0.03;
-          if (src.gamepad.buttons[4] && src.gamepad.buttons[4].pressed) {
-            photoPos.x = 0;
-            photoPos.y = 1.6;
-            photoPos.z = -6;
+        if (photoFisheye) {
+          // taratura: levetta su/giù = cambia l'angolo di 0,5° e ricalcola la foto
+          const t = src.gamepad.axes[3];
+          const dir = t < -0.7 ? 1 : (t > 0.7 ? -1 : 0);
+          if (dir !== 0 && !prevStick.cal) {
+            thetaMaxDeg += dir * 0.5;
+            photoDrawn = false;
+            log('thetaMax ' + thetaMaxDeg.toFixed(1));
+          }
+          prevStick.cal = dir !== 0;
+        } else if (!photoStereo) {
+          if (photoStereo) {
+            const bp = src.gamepad.buttons[4];
+            const d4 = !!(bp && bp.pressed);
+            if (d4 && !prevPressed.pos) {
+              const h = camera.position;
+              log('testa x ' + h.x.toFixed(2) + ' y ' + h.y.toFixed(2) + ' z ' + h.z.toFixed(2) + ' - distanza dal piano ' + (h.z - photoPos.z).toFixed(2) + ' m');
+            }
+            prevPressed.pos = d4;
           }
         }
-        if (photoStereo) {
-          const bp = src.gamepad.buttons[4];
-          const d4 = !!(bp && bp.pressed);
-          if (d4 && !prevPressed.pos) {
-            const h = camera.position;
-            log('testa x ' + h.x.toFixed(2) + ' y ' + h.y.toFixed(2) + ' z ' + h.z.toFixed(2) + ' - distanza dal piano ' + (h.z - photoPos.z).toFixed(2) + ' m');
+
+
+        // controller sinistro: levetta = sposta a destra/sinistra e in alto/basso
+        if (src.handedness === 'left' && src.gamepad) {
+          const dy = src.gamepad.axes[3];
+          if (Math.abs(dy) > 0.15) photoPos.y += dy * 0.03;
+          if (!photoStereo) {
+            const dx = src.gamepad.axes[2];
+            if (Math.abs(dx) > 0.15) photoPos.x -= dx * 0.03;
           }
-          prevPressed.pos = d4;
         }
-      }
 
-
-      // controller sinistro: levetta = sposta a destra/sinistra e in alto/basso
-      if (src.handedness === 'left' && src.gamepad) {
-        const dy = src.gamepad.axes[3];
-        if (Math.abs(dy) > 0.15) photoPos.y += dy * 0.03;
-        if (!photoStereo) {
-          const dx = src.gamepad.axes[2];
-          if (Math.abs(dx) > 0.15) photoPos.x -= dx * 0.03;
+        // tasto 5 (B a destra, Y a sinistra): foto successiva / precedente
+        if (src.gamepad) {
+          const b = src.gamepad.buttons[5];
+          const down = !!(b && b.pressed);
+          if (down && !prevPressed[src.handedness]) changePhoto(src.handedness === 'right' ? 1 : -1);
+          prevPressed[src.handedness] = down;
+          const st = src.gamepad.buttons[3];
+          const stDown = !!(st && st.pressed);
+          if (stDown && !prevStick[src.handedness] && src.handedness === 'right') xrSession.end();
+          prevStick[src.handedness] = stDown;
         }
-      }
-
-      // tasto 5 (B a destra, Y a sinistra): foto successiva / precedente
-      if (src.gamepad) {
-        const b = src.gamepad.buttons[5];
-        const down = !!(b && b.pressed);
-        if (down && !prevPressed[src.handedness]) changePhoto(src.handedness === 'right' ? 1 : -1);
-        prevPressed[src.handedness] = down;
-        const st = src.gamepad.buttons[3];
-        const stDown = !!(st && st.pressed);
-        if (stDown && !prevStick[src.handedness] && src.handedness === 'right') xrSession.end();
-        prevStick[src.handedness] = stDown;
       }
     }
+
+
+    // --- 12d. applica la posizione corrente al layer ---
+    if (photoLayer) {
+      photoLayer.transform = new XRRigidTransform(photoPos);
+    }
+
+
+    // --- 12e. disegna la scena di three.js (quasi vuota) ---
+    renderer.render(scene, camera);
   }
 
 
-  // --- 12d. applica la posizione corrente al layer ---
-  if (photoLayer) {
-    photoLayer.transform = new XRRigidTransform(photoPos);
-  }
 
-
-  // --- 12e. disegna la scena di three.js (quasi vuota) ---
-  renderer.render(scene, camera);
-}
-
-
-
-// ============================================================
-// 13. AVVIO DEL CICLO
-// ============================================================
-renderer.xr.addEventListener('sessionend', () => {
-  photoLayer = undefined;
-  builtFor = null;
-  photoDrawn = false;
-});
-renderer.setAnimationLoop(animate);
+  // ============================================================
+  // 13. AVVIO DEL CICLO
+  // ============================================================
+  renderer.xr.addEventListener('sessionend', () => {
+    photoLayer = undefined;
+    builtFor = null;
+    photoDrawn = false;
+  });
+  renderer.setAnimationLoop(animate);
 
