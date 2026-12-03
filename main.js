@@ -18,7 +18,7 @@ function log(msg) {
   const lines = (logBox.textContent + msg + '\n').split('\n');
   logBox.textContent = lines.slice(-9).join('\n');
 }
-log('main.js caricato - versione 32');
+log('main.js caricato - versione 33');
 
 
 // ============================================================
@@ -84,7 +84,7 @@ let photoStereoFlags = [];            // true/false per ogni foto: file sopra-so
 // ============================================================
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 100);
-const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true, depth: false, stencil: false });   // la scena è vuota: niente antialiasing né profondità
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });   // alpha: true serve per vedere i layer dietro la scena
 renderer.setSize(window.innerWidth, window.innerHeight);
 document.body.appendChild(renderer.domElement);
 
