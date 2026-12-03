@@ -18,7 +18,7 @@ function log(msg) {
   const lines = (logBox.textContent + msg + '\n').split('\n');
   logBox.textContent = lines.slice(-9).join('\n');
 }
-log('main.js caricato - versione 28');
+log('main.js caricato - versione 29');
 
 
 // ============================================================
@@ -445,7 +445,7 @@ function animate(time, frame) {
           const t = src.gamepad.axes[3];
           const dir = t < -0.7 ? 1 : (t > 0.7 ? -1 : 0);
           if (dir !== 0 && !prevStick.calK) {
-            kProj += dir * 0.02;
+            kProj += dir * 0.12;
             builtFor = null;
             log('k ' + kProj.toFixed(2) + '  thetaMax ' + thetaMaxDeg);
           }
