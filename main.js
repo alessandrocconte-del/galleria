@@ -409,7 +409,7 @@ function animate(time, frame) {
           const t = src.gamepad.axes[3];
           const dir = t < -0.7 ? 1 : (t > 0.7 ? -1 : 0);
           if (dir !== 0 && !prevStick.cal) {
-            thetaMaxDeg += dir * 0.5;
+            thetaMaxDeg += dir * 4;
             builtFor = null;   // forza la ricostruzione del layer e il ridisegno
             log('thetaMax ' + thetaMaxDeg.toFixed(1));
           }
