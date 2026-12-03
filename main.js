@@ -18,7 +18,7 @@ function log(msg) {
   const lines = (logBox.textContent + msg + '\n').split('\n');
   logBox.textContent = lines.slice(-9).join('\n');
 }
-log('main.js caricato - versione 27');
+log('main.js caricato - versione 28');
 
 
 // ============================================================
@@ -28,6 +28,7 @@ let photoFiles = [];                  // i file scelti dal selettore
 let currentIndex = 0;                 // foto attualmente mostrata
 const EQ_W = 8192, EQ_H = 4570;       // dimensioni (pixel) del layer equirettangolare per i fisheye
 let thetaMaxDeg = 95;                 // metà dell'angolo diagonale della lente (gradi)
+let kProj = 0;                        // forma della proiezione: 0 = equidistante
 
 
 
@@ -280,7 +281,7 @@ function fisheyeToEquirect(bmp, W, H, azSpan, elUp, elLow) {
       return c;
     }
     uniform sampler2D map;
-    uniform float thetaMax, aspect, azSpan, elUp, elLow;
+    uniform float thetaMax, aspect, azSpan, elUp, elLow, kProj;
     in vec2 uv;
     out vec4 outColor;
     void main() {
@@ -291,7 +292,8 @@ function fisheyeToEquirect(bmp, W, H, azSpan, elUp, elLow) {
       float l = length(d.xy);
       vec2 dir = l > 1e-6 ? d.xy / l : vec2(0.0);
       float halfDiag = 0.5 * sqrt(aspect * aspect + 1.0);
-      vec2 q = dir * (theta / thetaMax) * halfDiag;
+      float rn = (theta + kProj * theta * theta * theta) / (thetaMax + kProj * thetaMax * thetaMax * thetaMax);
+      vec2 q = dir * rn * halfDiag;
       vec2 s = vec2(0.5 + q.x / aspect, 0.5 + q.y);
       if (s.x < 0.0 || s.x > 1.0 || s.y < 0.0 || s.y > 1.0) { outColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
       outColor = vec4(clamp(sampleBicubic(map, s), 0.0, 1.0), 1.0);
@@ -324,6 +326,7 @@ function fisheyeToEquirect(bmp, W, H, azSpan, elUp, elLow) {
   g.uniform1f(g.getUniformLocation(prog, 'azSpan'), azSpan);
   g.uniform1f(g.getUniformLocation(prog, 'elUp'), elUp);
   g.uniform1f(g.getUniformLocation(prog, 'elLow'), elLow);
+  g.uniform1f(g.getUniformLocation(prog, 'kProj'), kProj);
   g.viewport(0, 0, W, H);
   g.drawArrays(g.TRIANGLE_STRIP, 0, 4);
   return canvas;
@@ -435,13 +438,25 @@ function animate(time, frame) {
         }
       }
 
-      // controller sinistro: levetta = sposta a destra/sinistra e in alto/basso
+      // controller sinistro
       if (src.handedness === 'left' && src.gamepad) {
-        const dy = src.gamepad.axes[3];
-        if (Math.abs(dy) > 0.15) photoPos.y += dy * 0.03;
-        if (!photoStereo) {
-          const dx = src.gamepad.axes[2];
-          if (Math.abs(dx) > 0.15) photoPos.x -= dx * 0.03;
+        if (photoFisheye) {
+          // taratura della forma: levetta su/giù = cambia k di 0,02 e ricalcola
+          const t = src.gamepad.axes[3];
+          const dir = t < -0.7 ? 1 : (t > 0.7 ? -1 : 0);
+          if (dir !== 0 && !prevStick.calK) {
+            kProj += dir * 0.02;
+            builtFor = null;
+            log('k ' + kProj.toFixed(2) + '  thetaMax ' + thetaMaxDeg);
+          }
+          prevStick.calK = dir !== 0;
+        } else {
+          const dy = src.gamepad.axes[3];
+          if (Math.abs(dy) > 0.15) photoPos.y += dy * 0.03;
+          if (!photoStereo) {
+            const dx = src.gamepad.axes[2];
+            if (Math.abs(dx) > 0.15) photoPos.x -= dx * 0.03;
+          }
         }
       }
 
