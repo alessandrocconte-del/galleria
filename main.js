@@ -18,7 +18,7 @@ function log(msg) {
   const lines = (logBox.textContent + msg + '\n').split('\n');
   logBox.textContent = lines.slice(-9).join('\n');
 }
-log('main.js caricato - versione 24');
+log('main.js caricato - versione 25');
 
 
 // ============================================================
@@ -396,11 +396,13 @@ function animate(time, frame) {
     } catch (e) { log('ERRORE disegno: ' + e); }
   }
 
-  // --- 12c. controlli dei controller ---
+  
+
+    // --- 12c. controlli dei controller ---
   const xrSession = renderer.xr.getSession();
   if (xrSession) {
     for (const src of xrSession.inputSources) {
-      // controller destro: levetta su/giù = avvicina/allontana; tasto 4 (X/A) = ricentra
+      // controller destro
       if (src.handedness === 'right' && src.gamepad) {
         if (photoFisheye) {
           // taratura: levetta su/giù = cambia l'angolo di 0,5° e ricalcola la foto
@@ -412,63 +414,70 @@ function animate(time, frame) {
             log('thetaMax ' + thetaMaxDeg.toFixed(1));
           }
           prevStick.cal = dir !== 0;
-        } else if (!photoStereo) {
-          if (photoStereo) {
-            const bp = src.gamepad.buttons[4];
-            const d4 = !!(bp && bp.pressed);
-            if (d4 && !prevPressed.pos) {
-              const h = camera.position;
-              log('testa x ' + h.x.toFixed(2) + ' y ' + h.y.toFixed(2) + ' z ' + h.z.toFixed(2) + ' - distanza dal piano ' + (h.z - photoPos.z).toFixed(2) + ' m');
-            }
-            prevPressed.pos = d4;
+        } else if (photoStereo) {
+          // foto stereo normale: X/A scrive la posizione della testa e la distanza dal piano
+          const bp = src.gamepad.buttons[4];
+          const d4 = !!(bp && bp.pressed);
+          if (d4 && !prevPressed.pos) {
+            const h = camera.position;
+            log('testa x ' + h.x.toFixed(2) + ' y ' + h.y.toFixed(2) + ' z ' + h.z.toFixed(2) + ' - distanza dal piano ' + (h.z - photoPos.z).toFixed(2) + ' m');
           }
-        }
-
-
-        // controller sinistro: levetta = sposta a destra/sinistra e in alto/basso
-        if (src.handedness === 'left' && src.gamepad) {
-          const dy = src.gamepad.axes[3];
-          if (Math.abs(dy) > 0.15) photoPos.y += dy * 0.03;
-          if (!photoStereo) {
-            const dx = src.gamepad.axes[2];
-            if (Math.abs(dx) > 0.15) photoPos.x -= dx * 0.03;
+          prevPressed.pos = d4;
+        } else {
+          // foto normale: levetta su/giù = avvicina/allontana; tasto 4 (X/A) = ricentra
+          const dz = src.gamepad.axes[3];
+          if (Math.abs(dz) > 0.15) photoPos.z -= dz * 0.03;
+          if (src.gamepad.buttons[4] && src.gamepad.buttons[4].pressed) {
+            photoPos.x = 0;
+            photoPos.y = 1.6;
+            photoPos.z = -6;
           }
-        }
-
-        // tasto 5 (B a destra, Y a sinistra): foto successiva / precedente
-        if (src.gamepad) {
-          const b = src.gamepad.buttons[5];
-          const down = !!(b && b.pressed);
-          if (down && !prevPressed[src.handedness]) changePhoto(src.handedness === 'right' ? 1 : -1);
-          prevPressed[src.handedness] = down;
-          const st = src.gamepad.buttons[3];
-          const stDown = !!(st && st.pressed);
-          if (stDown && !prevStick[src.handedness] && src.handedness === 'right') xrSession.end();
-          prevStick[src.handedness] = stDown;
         }
       }
+
+      // controller sinistro: levetta = sposta a destra/sinistra e in alto/basso
+      if (src.handedness === 'left' && src.gamepad) {
+        const dy = src.gamepad.axes[3];
+        if (Math.abs(dy) > 0.15) photoPos.y += dy * 0.03;
+        if (!photoStereo) {
+          const dx = src.gamepad.axes[2];
+          if (Math.abs(dx) > 0.15) photoPos.x -= dx * 0.03;
+        }
+      }
+
+      // tasto 5 (B a destra, Y a sinistra): foto successiva / precedente
+      if (src.gamepad) {
+        const b = src.gamepad.buttons[5];
+        const down = !!(b && b.pressed);
+        if (down && !prevPressed[src.handedness]) changePhoto(src.handedness === 'right' ? 1 : -1);
+        prevPressed[src.handedness] = down;
+        const st = src.gamepad.buttons[3];
+        const stDown = !!(st && st.pressed);
+        if (stDown && !prevStick[src.handedness] && src.handedness === 'right') xrSession.end();
+        prevStick[src.handedness] = stDown;
+      }
     }
-
-
-    // --- 12d. applica la posizione corrente al layer ---
-    if (photoLayer) {
-      photoLayer.transform = new XRRigidTransform(photoPos);
-    }
-
-
-    // --- 12e. disegna la scena di three.js (quasi vuota) ---
-    renderer.render(scene, camera);
   }
 
 
+  // --- 12d. applica la posizione corrente al layer ---
+  if (photoLayer) {
+    photoLayer.transform = new XRRigidTransform(photoPos);
+  }
 
-  // ============================================================
-  // 13. AVVIO DEL CICLO
-  // ============================================================
-  renderer.xr.addEventListener('sessionend', () => {
-    photoLayer = undefined;
-    builtFor = null;
-    photoDrawn = false;
-  });
-  renderer.setAnimationLoop(animate);
 
+  // --- 12e. disegna la scena di three.js (quasi vuota) ---
+  renderer.render(scene, camera);
+}
+
+
+
+// ============================================================
+// 13. AVVIO DEL CICLO
+// ============================================================
+renderer.xr.addEventListener('sessionend', () => {
+  photoLayer = undefined;
+  builtFor = null;
+  photoDrawn = false;
+});
+renderer.setAnimationLoop(animate);
