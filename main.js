@@ -18,7 +18,7 @@ function log(msg) {
   const lines = (logBox.textContent + msg + '\n').split('\n');
   logBox.textContent = lines.slice(-9).join('\n');
 }
-log('main.js caricato - versione 31');
+log('main.js caricato - versione 32');
 
 
 // ============================================================
@@ -84,12 +84,12 @@ let photoStereoFlags = [];            // true/false per ogni foto: file sopra-so
 // ============================================================
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 100);
-const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });   // alpha: true serve per vedere i layer dietro la scena
+const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true, depth: false, stencil: false });   // la scena è vuota: niente antialiasing né profondità
 renderer.setSize(window.innerWidth, window.innerHeight);
 document.body.appendChild(renderer.domElement);
 
 renderer.xr.enabled = true;
-renderer.xr.setFramebufferScaleFactor(2);   // risoluzione interna della scena
+renderer.xr.setFramebufferScaleFactor(0.5);   // la scena è vuota: risoluzione minima
 renderer.xr.setFoveation(0);                // foveazione spenta
 document.body.appendChild(VRButton.createButton(renderer, { optionalFeatures: ['local-floor', 'layers'] }));
 
@@ -209,6 +209,7 @@ async function buildEquirectLayer() {
   const glBinding = renderer.xr.getBinding();
   const refSpace = await session.requestReferenceSpace('local-floor');
   const old = photoLayer;
+  if (old) { old.destroy(); photoLayer = undefined; }   // libera il vecchio prima di creare il nuovo
   const deg = Math.PI / 180;
   photoLayer = glBinding.createEquirectLayer({
     space: refSpace,
@@ -223,7 +224,6 @@ async function buildEquirectLayer() {
   });
   const others = Array.from(session.renderState.layers).filter(l => l !== old);
   session.updateRenderState({ layers: [photoLayer, ...others] });
-  if (old) old.destroy();
   photoDrawn = false;
 }
 
@@ -370,6 +370,7 @@ function animate(time, frame) {
           gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, v.x, v.y, sub.imageIndex || 0, EQ_W, EQ_H, 1, gl.RGBA, gl.UNSIGNED_BYTE, c);
           const loseExt = c.getContext('webgl2').getExtension('WEBGL_lose_context');
           if (loseExt) loseExt.loseContext();
+          c.width = 1; c.height = 1;
           log(eye + ' idx ' + sub.imageIndex + ' GL ' + gl.getError());
         }
       } else if (photoStereo) {
@@ -390,6 +391,7 @@ function animate(time, frame) {
           // libera subito la memoria del canvas di conversione
           const loseExt = c.getContext('webgl2').getExtension('WEBGL_lose_context');
           if (loseExt) loseExt.loseContext();
+          c.width = 1; c.height = 1;
         } else {
           gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, photoBitmap);
         }
@@ -405,7 +407,7 @@ function animate(time, frame) {
   const xrSession = renderer.xr.getSession();
   if (xrSession) {
     for (const src of xrSession.inputSources) {
-           // controller destro (non per le fisheye: la cupola non si sposta)
+      // controller destro (non per le fisheye: la cupola non si sposta)
       if (src.handedness === 'right' && src.gamepad && !photoFisheye) {
         if (photoStereo) {
           // foto stereo normale: X/A scrive la posizione della testa e la distanza dal piano
