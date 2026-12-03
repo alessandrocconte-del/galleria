@@ -18,7 +18,7 @@ function log(msg) {
   const lines = (logBox.textContent + msg + '\n').split('\n');
   logBox.textContent = lines.slice(-9).join('\n');
 }
-log('main.js caricato - versione 25');
+log('main.js caricato - versione 26');
 
 
 // ============================================================
@@ -396,9 +396,9 @@ function animate(time, frame) {
     } catch (e) { log('ERRORE disegno: ' + e); }
   }
 
-  
 
-    // --- 12c. controlli dei controller ---
+
+  // --- 12c. controlli dei controller ---
   const xrSession = renderer.xr.getSession();
   if (xrSession) {
     for (const src of xrSession.inputSources) {
@@ -410,7 +410,7 @@ function animate(time, frame) {
           const dir = t < -0.7 ? 1 : (t > 0.7 ? -1 : 0);
           if (dir !== 0 && !prevStick.cal) {
             thetaMaxDeg += dir * 0.5;
-            photoDrawn = false;
+            builtFor = null;   // forza la ricostruzione del layer e il ridisegno
             log('thetaMax ' + thetaMaxDeg.toFixed(1));
           }
           prevStick.cal = dir !== 0;
