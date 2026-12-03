@@ -18,7 +18,7 @@ function log(msg) {
   const lines = (logBox.textContent + msg + '\n').split('\n');
   logBox.textContent = lines.slice(-9).join('\n');
 }
-log('main.js caricato - versione 29');
+log('main.js caricato - versione 31');
 
 
 // ============================================================
@@ -27,7 +27,7 @@ log('main.js caricato - versione 29');
 let photoFiles = [];                  // i file scelti dal selettore
 let currentIndex = 0;                 // foto attualmente mostrata
 const EQ_W = 8192, EQ_H = 4570;       // dimensioni (pixel) del layer equirettangolare per i fisheye
-let thetaMaxDeg = 95;                 // metà dell'angolo diagonale della lente (gradi)
+let thetaMaxDeg = 93.7;                 // metà dell'angolo diagonale della lente (gradi)
 let kProj = 0;                        // forma della proiezione: 0 = equidistante
 
 
@@ -405,19 +405,9 @@ function animate(time, frame) {
   const xrSession = renderer.xr.getSession();
   if (xrSession) {
     for (const src of xrSession.inputSources) {
-      // controller destro
-      if (src.handedness === 'right' && src.gamepad) {
-        if (photoFisheye) {
-          // taratura: levetta su/giù = cambia l'angolo di 0,5° e ricalcola la foto
-          const t = src.gamepad.axes[3];
-          const dir = t < -0.7 ? 1 : (t > 0.7 ? -1 : 0);
-          if (dir !== 0 && !prevStick.cal) {
-            thetaMaxDeg += dir * 4;
-            builtFor = null;   // forza la ricostruzione del layer e il ridisegno
-            log('thetaMax ' + thetaMaxDeg.toFixed(1));
-          }
-          prevStick.cal = dir !== 0;
-        } else if (photoStereo) {
+           // controller destro (non per le fisheye: la cupola non si sposta)
+      if (src.handedness === 'right' && src.gamepad && !photoFisheye) {
+        if (photoStereo) {
           // foto stereo normale: X/A scrive la posizione della testa e la distanza dal piano
           const bp = src.gamepad.buttons[4];
           const d4 = !!(bp && bp.pressed);
@@ -438,25 +428,13 @@ function animate(time, frame) {
         }
       }
 
-      // controller sinistro
-      if (src.handedness === 'left' && src.gamepad) {
-        if (photoFisheye) {
-          // taratura della forma: levetta su/giù = cambia k di 0,02 e ricalcola
-          const t = src.gamepad.axes[3];
-          const dir = t < -0.7 ? 1 : (t > 0.7 ? -1 : 0);
-          if (dir !== 0 && !prevStick.calK) {
-            kProj += dir * 0.12;
-            builtFor = null;
-            log('k ' + kProj.toFixed(2) + '  thetaMax ' + thetaMaxDeg);
-          }
-          prevStick.calK = dir !== 0;
-        } else {
-          const dy = src.gamepad.axes[3];
-          if (Math.abs(dy) > 0.15) photoPos.y += dy * 0.03;
-          if (!photoStereo) {
-            const dx = src.gamepad.axes[2];
-            if (Math.abs(dx) > 0.15) photoPos.x -= dx * 0.03;
-          }
+      // controller sinistro (non per le fisheye)
+      if (src.handedness === 'left' && src.gamepad && !photoFisheye) {
+        const dy = src.gamepad.axes[3];
+        if (Math.abs(dy) > 0.15) photoPos.y += dy * 0.03;
+        if (!photoStereo) {
+          const dx = src.gamepad.axes[2];
+          if (Math.abs(dx) > 0.15) photoPos.x -= dx * 0.03;
         }
       }
 
