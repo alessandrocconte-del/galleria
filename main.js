@@ -17,10 +17,10 @@ document.body.appendChild(logBox);
 function log(msg) {
   const lines = (logBox.textContent + msg + '\n').split('\n');
   logBox.textContent = lines.slice(-9).join('\n');
-  try { localStorage.setItem('logsalvato', logBox.textContent); } catch (e) {}
+  try { localStorage.setItem('logsalvato', logBox.textContent); } catch (e) { }
 }
-try { logBox.textContent = localStorage.getItem('logsalvato') || ''; } catch (e) {}
-log('main.js caricato - versione 37');
+try { logBox.textContent = localStorage.getItem('logsalvato') || ''; } catch (e) { }
+log('main.js caricato - versione 38');
 
 
 // ============================================================
@@ -215,7 +215,8 @@ function changePhoto(d) {
 // 9. PANORAMA 360 STEREO (due layer equirettangolari da 180 gradi)
 // Fronte: azimut -90..+90. Retro: stesso layer ruotato di 180 gradi.
 // ============================================================
-const PANO_W = 7200, PANO_H = 5600;
+const PANO_S = 0.5;   // PROVA: 1 = risoluzione piena
+const PANO_W = Math.round(7200 * PANO_S), PANO_H = Math.round(5600 * PANO_S);
 const PANO_STEPS = 1;   // 1 = solo fronte, 2 = fronte e retro
 let pano = null;      // { sel, step, layers, busy, bmps }
 
@@ -260,7 +261,7 @@ function pano360Step(frame) {
   if (!pano.bmps) {
     pano.busy = true;
     const n = pano.step === 0 ? ['Lf', 'Rf'] : ['Lr', 'Rr'];
-    Promise.all(n.map(k => createImageBitmap(pano.sel[k], { imageOrientation: 'flipY' })))
+    Promise.all(n.map(k => createImageBitmap(pano.sel[k], { imageOrientation: 'flipY', resizeWidth: PANO_W, resizeHeight: PANO_H, resizeQuality: 'high' })))
       .then(b => { pano.bmps = b; })
       .catch(e => log('ERRORE decodifica: ' + e))
       .finally(() => { pano.busy = false; });
