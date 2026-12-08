@@ -214,6 +214,7 @@ function changePhoto(d) {
 // Fronte: azimut -90..+90. Retro: stesso layer ruotato di 180 gradi.
 // ============================================================
 const PANO_W = 7200, PANO_H = 5600;
+const PANO_STEPS = 1;   // 1 = solo fronte, 2 = fronte e retro
 let pano = null;      // { sel, step, layers, busy, bmps }
 
 function start360(files) {
@@ -242,13 +243,13 @@ async function buildPanoLayers() {
     upperVerticalAngle: 70 * deg, lowerVerticalAngle: -70 * deg,
     transform: new XRRigidTransform({ x: 0, y: 1.6, z: 0 }, orientation)
   });
-  pano.layers = [mk({ x: 0, y: 0, z: 0, w: 1 }), mk({ x: 0, y: 1, z: 0, w: 0 })];
+  pano.layers = [mk({ x: 0, y: 0, z: 0, w: 1 }), mk({ x: 0, y: 1, z: 0, w: 0 })].slice(0, PANO_STEPS);
   session.updateRenderState({ layers: pano.layers });
 }
 
 // un passo per frame: layer -> decodifica coppia -> scrittura coppia nello stesso frame
 function pano360Step(frame) {
-  if (!pano || pano.busy || pano.step >= 2 || !renderer.xr.isPresenting) return;
+  if (!pano || pano.busy || pano.step >= PANO_STEPS || !renderer.xr.isPresenting) return;
   if (!pano.layers.length) {
     pano.busy = true;
     buildPanoLayers().catch(e => log('ERRORE layer: ' + e)).finally(() => { pano.busy = false; });
