@@ -18,7 +18,7 @@ function log(msg) {
   const lines = (logBox.textContent + msg + '\n').split('\n');
   logBox.textContent = lines.slice(-9).join('\n');
 }
-log('main.js caricato - versione 33');
+log('main.js caricato - versione 34');
 
 
 // ============================================================
@@ -47,8 +47,10 @@ picker.style.cssText = 'position:fixed;top:60px;left:0;z-index:10;color:#fff; tr
 document.body.appendChild(picker);
 picker.addEventListener('change', () => {
   logBox.textContent = ''
+  if (box360.checked) { start360(Array.from(picker.files)); return; }
+  pano = null;
   photoFiles = Array.from(picker.files);
-  photoFlags = photoFiles.map(() => fishBox.checked);   // memorizza, per ogni foto, se la casella era spuntata
+  photoFlags = photoFiles.map(() => fishBox.checked);
   photoStereoFlags = photoFiles.map(() => stereoBox.checked);
   currentIndex = 0;
   log('foto scelte: ' + photoFiles.length);
@@ -76,6 +78,16 @@ stereoLabel.textContent = 'stereo';
 stereoLabel.style.cssText = 'position:fixed;top:110px;right:0;z-index:10;color:#fff;font-size:18px';
 document.body.appendChild(stereoLabel);
 let photoStereoFlags = [];            // true/false per ogni foto: file sopra-sotto
+
+// --- casella "360" (quattro file: L_fronte, L_retro, R_fronte, R_retro) ---
+const box360 = document.createElement('input');
+box360.type = 'checkbox';
+box360.style.cssText = 'position:fixed;top:160px;right:60px;z-index:10;transform:scale(2.5)';
+document.body.appendChild(box360);
+const label360 = document.createElement('span');
+label360.textContent = '360';
+label360.style.cssText = 'position:fixed;top:160px;right:0;z-index:10;color:#fff;font-size:18px';
+document.body.appendChild(label360);
 
 
 // ============================================================
@@ -197,7 +209,77 @@ function changePhoto(d) {
 }
 
 
+// ============================================================
+// 9. PANORAMA 360 STEREO (due layer equirettangolari da 180 gradi)
+// Fronte: azimut -90..+90. Retro: stesso layer ruotato di 180 gradi.
+// ============================================================
+const PANO_W = 7200, PANO_H = 5600;
+let pano = null;      // { sel, step, layers, busy, bmps }
 
+function start360(files) {
+  const f = n => files.find(x => x.name.toLowerCase().startsWith(n));
+  const sel = { Lf: f('l_fronte'), Lr: f('l_retro'), Rf: f('r_fronte'), Rr: f('r_retro') };
+  if (Object.values(sel).some(x => !x)) { log('servono i 4 file: L_fronte, L_retro, R_fronte, R_retro'); return; }
+  if (photoBitmap) { photoBitmap.close(); photoBitmap = undefined; }
+  if (photoBitmapR) { photoBitmapR.close(); photoBitmapR = undefined; }
+  photoFiles = [];
+  photoFisheye = true;          // blocca le levette di spostamento
+  pano = { sel, step: 0, layers: [], busy: false, bmps: null };
+  log('360: file ok, entra in VR');
+}
+
+async function buildPanoLayers() {
+  const session = renderer.xr.getSession();
+  const glBinding = renderer.xr.getBinding();
+  const refSpace = await session.requestReferenceSpace('local-floor');
+  const deg = Math.PI / 180;
+  const mk = (orientation) => glBinding.createEquirectLayer({
+    space: refSpace,
+    viewPixelWidth: PANO_W, viewPixelHeight: PANO_H,
+    isStatic: true, layout: 'stereo', textureType: 'texture-array',
+    radius: 0,
+    centralHorizontalAngle: Math.PI,
+    upperVerticalAngle: 70 * deg, lowerVerticalAngle: -70 * deg,
+    transform: new XRRigidTransform({ x: 0, y: 1.6, z: 0 }, orientation)
+  });
+  pano.layers = [mk({ x: 0, y: 0, z: 0, w: 1 }), mk({ x: 0, y: 1, z: 0, w: 0 })];
+  session.updateRenderState({ layers: pano.layers });
+}
+
+// un passo per frame: layer -> decodifica coppia -> scrittura coppia nello stesso frame
+function pano360Step(frame) {
+  if (!pano || pano.busy || pano.step >= 2 || !renderer.xr.isPresenting) return;
+  if (!pano.layers.length) {
+    pano.busy = true;
+    buildPanoLayers().catch(e => log('ERRORE layer: ' + e)).finally(() => { pano.busy = false; });
+    return;
+  }
+  if (!pano.bmps) {
+    pano.busy = true;
+    const n = pano.step === 0 ? ['Lf', 'Rf'] : ['Lr', 'Rr'];
+    Promise.all(n.map(k => createImageBitmap(pano.sel[k], { imageOrientation: 'flipY' })))
+      .then(b => { pano.bmps = b; })
+      .catch(e => log('ERRORE decodifica: ' + e))
+      .finally(() => { pano.busy = false; });
+    return;
+  }
+  if (!frame) return;
+  try {
+    const gl = renderer.getContext();
+    const binding = renderer.xr.getBinding();
+    const layer = pano.layers[pano.step];
+    ['left', 'right'].forEach((eye, i) => {
+      const sub = binding.getSubImage(layer, frame, eye);
+      const v = sub.viewport;
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, sub.colorTexture);
+      gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, v.x, v.y, sub.imageIndex || 0, PANO_W, PANO_H, 1, gl.RGBA, gl.UNSIGNED_BYTE, pano.bmps[i]);
+      log('360 ' + (pano.step ? 'retro ' : 'fronte ') + eye + ' GL ' + gl.getError());
+    });
+  } catch (e) { log('ERRORE disegno 360: ' + e); }
+  pano.bmps.forEach(b => b.close());
+  pano.bmps = null;
+  pano.step++;
+}
 
 
 // ============================================================
@@ -401,7 +483,8 @@ function animate(time, frame) {
     } catch (e) { log('ERRORE disegno: ' + e); }
   }
 
-
+  // --- 12f. panorama 360 stereo ---
+  pano360Step(frame);
 
   // --- 12c. controlli dei controller ---
   const xrSession = renderer.xr.getSession();
@@ -474,5 +557,6 @@ renderer.xr.addEventListener('sessionend', () => {
   photoLayer = undefined;
   builtFor = null;
   photoDrawn = false;
+  if (pano) { pano.layers = []; pano.step = 0; if (pano.bmps) pano.bmps.forEach(b => b.close()); pano.bmps = null; pano.busy = false; }
 });
 renderer.setAnimationLoop(animate);
