@@ -20,7 +20,7 @@ function log(msg) {
   try { localStorage.setItem('logsalvato', logBox.textContent); } catch (e) { }
 }
 try { logBox.textContent = localStorage.getItem('logsalvato') || ''; } catch (e) { }
-log('main.js caricato - versione 38');
+log('main.js caricato - versione 39');
 
 
 // ============================================================
@@ -215,7 +215,7 @@ function changePhoto(d) {
 // 9. PANORAMA 360 STEREO (due layer equirettangolari da 180 gradi)
 // Fronte: azimut -90..+90. Retro: stesso layer ruotato di 180 gradi.
 // ============================================================
-const PANO_S = 0.5;   // PROVA: 1 = risoluzione piena
+const PANO_S = 1;   // PROVA: 1 = risoluzione piena
 const PANO_W = Math.round(7200 * PANO_S), PANO_H = Math.round(5600 * PANO_S);
 const PANO_STEPS = 1;   // 1 = solo fronte, 2 = fronte e retro
 let pano = null;      // { sel, step, layers, busy, bmps }
@@ -247,7 +247,8 @@ async function buildPanoLayers() {
     transform: new XRRigidTransform({ x: 0, y: 1.6, z: 0 }, orientation)
   });
   pano.layers = [mk({ x: 0, y: 0, z: 0, w: 1 }), mk({ x: 0, y: 1, z: 0, w: 0 })].slice(0, PANO_STEPS);
-  session.updateRenderState({ layers: pano.layers });
+  const others = Array.from(session.renderState.layers).filter(l => !pano.layers.includes(l));
+  session.updateRenderState({ layers: [...pano.layers, ...others] });
 }
 
 // un passo per frame: layer -> decodifica coppia -> scrittura coppia nello stesso frame
