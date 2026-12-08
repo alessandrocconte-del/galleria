@@ -17,10 +17,10 @@ document.body.appendChild(logBox);
 function log(msg) {
   const lines = (logBox.textContent + msg + '\n').split('\n');
   logBox.textContent = lines.slice(-9).join('\n');
-  try { sessionStorage.setItem('logsalvato', logBox.textContent); } catch (e) {}
+  try { localStorage.setItem('logsalvato', logBox.textContent); } catch (e) {}
 }
-try { logBox.textContent = sessionStorage.getItem('logsalvato') || ''; } catch (e) {}
-log('main.js caricato - versione 36');
+try { logBox.textContent = localStorage.getItem('logsalvato') || ''; } catch (e) {}
+log('main.js caricato - versione 37');
 
 
 // ============================================================
