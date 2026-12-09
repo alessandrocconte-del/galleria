@@ -21,7 +21,7 @@ function log(msg) {
   try { localStorage.setItem('logsalvato', logBox.textContent); } catch (e) { }
 }
 try { logBox.textContent = localStorage.getItem('logsalvato') || ''; } catch (e) { }
-log('main.js caricato - versione 46');
+log('main.js caricato - versione 47');
 
 
 // ============================================================
@@ -219,11 +219,52 @@ function changePhoto(d) {
 const PANO_S = 1;   // PROVA: 1 = risoluzione piena
 const PANO_W = Math.round(7200 * PANO_S), PANO_H = Math.round(5600 * PANO_S);
 const PANO_STEPS = 1;   // 1 = solo fronte, 2 = fronte e retro
-const PANO_EYES = 1;
-const LAY_W = 8192, LAY_H = 4570, LAY_HA = 190, LAY_VA = 53;   // PROVA: configurazione delle fisheye
+const PANO_EYES = 2;
+const LAY_W = 7200, LAY_H = 5600, LAY_HA = 180, LAY_VA = 70;
 let pano = null;      // { sel, step, layers, busy, bmps }
-const tileCanvas = new OffscreenCanvas(PANO_W, 512);
-const tileCtx = tileCanvas.getContext('2d', { alpha: false, willReadFrequently: true });
+
+
+// copia 1:1 di un bitmap in un canvas WebGL (i pixel viaggiano GPU -> GPU)
+function bitmapToGLCanvas(bmp, W, H) {
+  const canvas = new OffscreenCanvas(W, H);
+  const g = canvas.getContext('webgl2', { antialias: false, preserveDrawingBuffer: true });
+  const compile = (type, src) => {
+    const s = g.createShader(type);
+    g.shaderSource(s, src);
+    g.compileShader(s);
+    if (!g.getShaderParameter(s, g.COMPILE_STATUS)) throw new Error(g.getShaderInfoLog(s));
+    return s;
+  };
+  const prog = g.createProgram();
+  g.attachShader(prog, compile(g.VERTEX_SHADER, `#version 300 es
+    in vec2 p;
+    void main() { gl_Position = vec4(p, 0.0, 1.0); }`));
+  g.attachShader(prog, compile(g.FRAGMENT_SHADER, `#version 300 es
+    precision highp float;
+    uniform sampler2D map;
+    out vec4 outColor;
+    void main() { outColor = texelFetch(map, ivec2(gl_FragCoord.xy), 0); }`));
+  g.linkProgram(prog);
+  if (!g.getProgramParameter(prog, g.LINK_STATUS)) throw new Error(g.getProgramInfoLog(prog));
+  g.useProgram(prog);
+  const buf = g.createBuffer();
+  g.bindBuffer(g.ARRAY_BUFFER, buf);
+  g.bufferData(g.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), g.STATIC_DRAW);
+  const loc = g.getAttribLocation(prog, 'p');
+  g.enableVertexAttribArray(loc);
+  g.vertexAttribPointer(loc, 2, g.FLOAT, false, 0, 0);
+  const tex = g.createTexture();
+  g.bindTexture(g.TEXTURE_2D, tex);
+  g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, bmp);
+  g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, g.NEAREST);
+  g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MAG_FILTER, g.NEAREST);
+  g.uniform1i(g.getUniformLocation(prog, 'map'), 0);
+  g.viewport(0, 0, W, H);
+  g.drawArrays(g.TRIANGLE_STRIP, 0, 4);
+  return canvas;
+}
+
+
 
 function start360(files) {
   const f = n => files.find(x => x.name.toLowerCase().startsWith(n));
@@ -289,11 +330,15 @@ function pano360Step(frame) {
       const sub = binding.getSubImage(layer, frame, eye);
       const v = sub.viewport;
       gl.bindTexture(gl.TEXTURE_2D_ARRAY, sub.colorTexture);
-      for (let y = 0; y < Math.min(PANO_H, LAY_H); y += 512) {
-        const h = Math.min(512, Math.min(PANO_H, LAY_H) - y);
-        tileCtx.drawImage(pano.bmps[i], 0, y, PANO_W, h, 0, 0, PANO_W, h);
-        gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, v.x, v.y + y, sub.imageIndex || 0, PANO_W, h, 1, gl.RGBA, gl.UNSIGNED_BYTE, tileCanvas);
-      }
+
+      const c = bitmapToGLCanvas(pano.bmps[i], PANO_W, PANO_H);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+      gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, v.x, v.y, sub.imageIndex || 0, PANO_W, PANO_H, 1, gl.RGBA, gl.UNSIGNED_BYTE, c);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      const loseExt = c.getContext('webgl2').getExtension('WEBGL_lose_context');
+      if (loseExt) loseExt.loseContext();
+      c.width = 1; c.height = 1;
+
       log('360 ' + (pano.step ? 'retro ' : 'fronte ') + eye + ' GL ' + gl.getError());
       pano.bmps[i].close();
     });
