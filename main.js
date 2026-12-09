@@ -21,7 +21,7 @@ function log(msg) {
   try { localStorage.setItem('logsalvato', logBox.textContent); } catch (e) { }
 }
 try { logBox.textContent = localStorage.getItem('logsalvato') || ''; } catch (e) { }
-log('main.js caricato - versione 50');
+log('main.js caricato - versione 51');
 
 
 // ============================================================
@@ -302,11 +302,7 @@ async function buildPanoLayers() {
 // un passo per frame: layer -> decodifica coppia -> scrittura coppia nello stesso frame
 function pano360Step(frame) {
   if (!pano || pano.busy || pano.step >= PANO_STEPS || !renderer.xr.isPresenting) return;
-  if (!pano.layers.length) {
-    pano.busy = true;
-    buildPanoLayers().catch(e => log('ERRORE layer: ' + e)).finally(() => { pano.busy = false; });
-    return;
-  }
+
   if (!pano.bmps) {
     pano.busy = true;
     const n = pano.step === 0 ? ['Lf', 'Rf'] : ['Lr', 'Rr'];
@@ -321,6 +317,13 @@ function pano360Step(frame) {
     })().catch(e => log('ERRORE decodifica: ' + e)).finally(() => { pano.busy = false; });
     return;
   }
+
+  if (!pano.layers.length) {
+    pano.busy = true;
+    buildPanoLayers().catch(e => log('ERRORE layer: ' + e)).finally(() => { pano.busy = false; });
+    return;
+  }
+
   if (!frame) return;
   log('scrivo nel layer');
   try {
