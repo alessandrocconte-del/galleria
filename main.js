@@ -15,12 +15,13 @@ const logBox = document.createElement('pre');
 logBox.style.cssText = 'position:fixed;bottom:0;left:0;color:#0f0;font-size:14px;z-index:10;margin:0';
 document.body.appendChild(logBox);
 function log(msg) {
+  console.log(msg);
   const lines = (logBox.textContent + msg + '\n').split('\n');
   logBox.textContent = lines.slice(-9).join('\n');
   try { localStorage.setItem('logsalvato', logBox.textContent); } catch (e) { }
 }
 try { logBox.textContent = localStorage.getItem('logsalvato') || ''; } catch (e) { }
-log('main.js caricato - versione 40');
+log('main.js caricato - versione 41');
 
 
 // ============================================================
@@ -249,6 +250,7 @@ async function buildPanoLayers() {
   pano.layers = [mk({ x: 0, y: 0, z: 0, w: 1 }), mk({ x: 0, y: 1, z: 0, w: 0 })].slice(0, PANO_STEPS);
   const others = Array.from(session.renderState.layers).filter(l => !pano.layers.includes(l));
   session.updateRenderState({ layers: [...pano.layers, ...others] });
+  log('layer creati');
 }
 
 // un passo per frame: layer -> decodifica coppia -> scrittura coppia nello stesso frame
@@ -264,12 +266,17 @@ function pano360Step(frame) {
     const n = pano.step === 0 ? ['Lf', 'Rf'] : ['Lr', 'Rr'];
     (async () => {
       const b = [];
-      for (const k of n) b.push(await createImageBitmap(pano.sel[k], { imageOrientation: 'flipY' }));
+      for (const k of n) {
+        log('decodifico ' + k);
+        b.push(await createImageBitmap(pano.sel[k], { imageOrientation: 'flipY' }));
+        log('decodificato ' + k);
+      }
       pano.bmps = b;
     })().catch(e => log('ERRORE decodifica: ' + e)).finally(() => { pano.busy = false; });
     return;
   }
   if (!frame) return;
+  log('scrivo nel layer');
   try {
     const gl = renderer.getContext();
     const binding = renderer.xr.getBinding();
