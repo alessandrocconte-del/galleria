@@ -21,7 +21,7 @@ function log(msg) {
   try { localStorage.setItem('logsalvato', logBox.textContent); } catch (e) { }
 }
 try { logBox.textContent = localStorage.getItem('logsalvato') || ''; } catch (e) { }
-log('main.js caricato - versione 49');
+log('main.js caricato - versione 50');
 
 
 // ============================================================
@@ -220,7 +220,7 @@ const PANO_S = 1;   // PROVA: 1 = risoluzione piena
 const PANO_W = Math.round(7200 * PANO_S), PANO_H = Math.round(5600 * PANO_S);
 const PANO_STEPS = 1;   // 1 = solo fronte, 2 = fronte e retro
 const PANO_EYES = 2;
-const LAY_W = 7200, LAY_H = 5600, LAY_HA = 180, LAY_VA = 70;
+const LAY_W = 8192, LAY_H = 4570, LAY_HA = 190, LAY_VA = 53;
 let pano = null;      // { sel, step, layers, busy, bmps }
 
 
