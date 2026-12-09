@@ -21,7 +21,7 @@ function log(msg) {
   try { localStorage.setItem('logsalvato', logBox.textContent); } catch (e) { }
 }
 try { logBox.textContent = localStorage.getItem('logsalvato') || ''; } catch (e) { }
-log('main.js caricato - versione 45');
+log('main.js caricato - versione 46');
 
 
 // ============================================================
@@ -219,7 +219,8 @@ function changePhoto(d) {
 const PANO_S = 1;   // PROVA: 1 = risoluzione piena
 const PANO_W = Math.round(7200 * PANO_S), PANO_H = Math.round(5600 * PANO_S);
 const PANO_STEPS = 1;   // 1 = solo fronte, 2 = fronte e retro
-const PANO_EYES = 0;    // PROVA: 0 = nessun pixel
+const PANO_EYES = 1;
+const LAY_W = 8192, LAY_H = 4570, LAY_HA = 190, LAY_VA = 53;   // PROVA: configurazione delle fisheye
 let pano = null;      // { sel, step, layers, busy, bmps }
 const tileCanvas = new OffscreenCanvas(PANO_W, 512);
 const tileCtx = tileCanvas.getContext('2d', { alpha: false, willReadFrequently: true });
@@ -243,11 +244,11 @@ async function buildPanoLayers() {
   const deg = Math.PI / 180;
   const mk = (orientation) => glBinding.createEquirectLayer({
     space: refSpace,
-    viewPixelWidth: PANO_W, viewPixelHeight: PANO_H,
+    viewPixelWidth: LAY_W, viewPixelHeight: LAY_H,
     isStatic: true, layout: 'stereo', textureType: 'texture-array',
     radius: 0,
-    centralHorizontalAngle: Math.PI,
-    upperVerticalAngle: 70 * deg, lowerVerticalAngle: -70 * deg,
+    centralHorizontalAngle: LAY_HA * deg,
+    upperVerticalAngle: LAY_VA * deg, lowerVerticalAngle: -LAY_VA * deg,
     transform: new XRRigidTransform({ x: 0, y: 1.6, z: 0 }, orientation)
   });
   pano.layers = [mk({ x: 0, y: 0, z: 0, w: 1 }), mk({ x: 0, y: 1, z: 0, w: 0 })].slice(0, PANO_STEPS);
@@ -288,8 +289,8 @@ function pano360Step(frame) {
       const sub = binding.getSubImage(layer, frame, eye);
       const v = sub.viewport;
       gl.bindTexture(gl.TEXTURE_2D_ARRAY, sub.colorTexture);
-      for (let y = 0; y < PANO_H; y += 512) {
-        const h = Math.min(512, PANO_H - y);
+      for (let y = 0; y < Math.min(PANO_H, LAY_H); y += 512) {
+        const h = Math.min(512, Math.min(PANO_H, LAY_H) - y);
         tileCtx.drawImage(pano.bmps[i], 0, y, PANO_W, h, 0, 0, PANO_W, h);
         gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, v.x, v.y + y, sub.imageIndex || 0, PANO_W, h, 1, gl.RGBA, gl.UNSIGNED_BYTE, tileCanvas);
       }
