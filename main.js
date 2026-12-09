@@ -20,7 +20,7 @@ function log(msg) {
   try { localStorage.setItem('logsalvato', logBox.textContent); } catch (e) { }
 }
 try { logBox.textContent = localStorage.getItem('logsalvato') || ''; } catch (e) { }
-log('main.js caricato - versione 39');
+log('main.js caricato - versione 40');
 
 
 // ============================================================
@@ -262,10 +262,11 @@ function pano360Step(frame) {
   if (!pano.bmps) {
     pano.busy = true;
     const n = pano.step === 0 ? ['Lf', 'Rf'] : ['Lr', 'Rr'];
-    Promise.all(n.map(k => createImageBitmap(pano.sel[k], { imageOrientation: 'flipY', resizeWidth: PANO_W, resizeHeight: PANO_H, resizeQuality: 'high' })))
-      .then(b => { pano.bmps = b; })
-      .catch(e => log('ERRORE decodifica: ' + e))
-      .finally(() => { pano.busy = false; });
+    (async () => {
+      const b = [];
+      for (const k of n) b.push(await createImageBitmap(pano.sel[k], { imageOrientation: 'flipY' }));
+      pano.bmps = b;
+    })().catch(e => log('ERRORE decodifica: ' + e)).finally(() => { pano.busy = false; });
     return;
   }
   if (!frame) return;
