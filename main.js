@@ -21,7 +21,7 @@ function log(msg) {
   try { localStorage.setItem('logsalvato', logBox.textContent); } catch (e) { }
 }
 try { logBox.textContent = localStorage.getItem('logsalvato') || ''; } catch (e) { }
-log('main.js caricato - versione 43');
+log('main.js caricato - versione 44');
 
 
 // ============================================================
@@ -219,6 +219,7 @@ function changePhoto(d) {
 const PANO_S = 1;   // PROVA: 1 = risoluzione piena
 const PANO_W = Math.round(7200 * PANO_S), PANO_H = Math.round(5600 * PANO_S);
 const PANO_STEPS = 1;   // 1 = solo fronte, 2 = fronte e retro
+const PANO_EYES = 1;    // PROVA: 1 = solo occhio sinistro, 2 = entrambi
 let pano = null;      // { sel, step, layers, busy, bmps }
 const tileCanvas = new OffscreenCanvas(PANO_W, 512);
 const tileCtx = tileCanvas.getContext('2d', { alpha: false, willReadFrequently: true });
@@ -283,7 +284,7 @@ function pano360Step(frame) {
     const gl = renderer.getContext();
     const binding = renderer.xr.getBinding();
     const layer = pano.layers[pano.step];
-    ['left', 'right'].forEach((eye, i) => {
+    ['left', 'right'].slice(0, PANO_EYES).forEach((eye, i) => {
       const sub = binding.getSubImage(layer, frame, eye);
       const v = sub.viewport;
       gl.bindTexture(gl.TEXTURE_2D_ARRAY, sub.colorTexture);
