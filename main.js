@@ -21,7 +21,7 @@ function log(msg) {
   try { localStorage.setItem('logsalvato', logBox.textContent); } catch (e) { }
 }
 try { logBox.textContent = localStorage.getItem('logsalvato') || ''; } catch (e) { }
-log('main.js caricato - versione 53');
+log('main.js caricato - versione 54');
 
 
 // ============================================================
@@ -212,17 +212,18 @@ function changePhoto(d) {
 }
 
 
+
 // ============================================================
 // 9. PANORAMA 360 STEREO (due layer equirettangolari da 180 gradi)
 // Fronte: azimut -90..+90. Retro: stesso layer ruotato di 180 gradi.
+// Ordine per ogni metà: decodifica dei due file -> creazione del layer
+// -> scrittura dei pixel nel frame successivo. Un layer lasciato vuoto
+// e inattivo per qualche secondo manda in crash il browser del Quest.
 // ============================================================
-const PANO_S = 1;   // PROVA: 1 = risoluzione piena
-const PANO_W = Math.round(7200 * PANO_S), PANO_H = Math.round(5600 * PANO_S);
-const PANO_STEPS = 2;   // 1 = solo fronte, 2 = fronte e retro
-const PANO_EYES = 2;
-const LAY_W = 7200, LAY_H = 5600, LAY_HA = 180, LAY_VA = 70;
+const PANO_W = 7200, PANO_H = 5600;        // pixel per occhio, per metà
+const PANO_HA = 180, PANO_VA = 70;         // ampiezza orizzontale e limite verticale (gradi)
+const PANO_ORIENT = [{ x: 0, y: 0, z: 0, w: 1 }, { x: 0, y: 1, z: 0, w: 0 }];   // fronte, retro
 let pano = null;      // { sel, step, layers, busy, bmps }
-
 
 // copia 1:1 di un bitmap in un canvas WebGL (i pixel viaggiano GPU -> GPU)
 function bitmapToGLCanvas(bmp, W, H) {
@@ -264,8 +265,7 @@ function bitmapToGLCanvas(bmp, W, H) {
   return canvas;
 }
 
-
-
+// riconosce i quattro file scelti (L_fronte, L_retro, R_fronte, R_retro) e prepara il 360
 function start360(files) {
   const f = n => files.find(x => x.name.toLowerCase().startsWith(n));
   const sel = { Lf: f('l_fronte'), Lr: f('l_retro'), Rf: f('r_fronte'), Rr: f('r_retro') };
@@ -278,41 +278,36 @@ function start360(files) {
   log('360: file ok, entra in VR');
 }
 
-async function buildPanoLayers() {
+// crea il layer della metà corrente (step 0 = fronte, 1 = retro)
+async function buildPanoLayer() {
   const session = renderer.xr.getSession();
   const glBinding = renderer.xr.getBinding();
   const refSpace = await session.requestReferenceSpace('local-floor');
   const deg = Math.PI / 180;
-  const mk = (orientation) => glBinding.createEquirectLayer({
+  const layer = glBinding.createEquirectLayer({
     space: refSpace,
-    viewPixelWidth: LAY_W, viewPixelHeight: LAY_H,
+    viewPixelWidth: PANO_W, viewPixelHeight: PANO_H,
     isStatic: true, layout: 'stereo', textureType: 'texture-array',
     radius: 0,
-    centralHorizontalAngle: LAY_HA * deg,
-    upperVerticalAngle: LAY_VA * deg, lowerVerticalAngle: -LAY_VA * deg,
-    transform: new XRRigidTransform({ x: 0, y: 1.6, z: 0 }, orientation)
+    centralHorizontalAngle: PANO_HA * deg,
+    upperVerticalAngle: PANO_VA * deg, lowerVerticalAngle: -PANO_VA * deg,
+    transform: new XRRigidTransform({ x: 0, y: 1.6, z: 0 }, PANO_ORIENT[pano.step])
   });
-  const orient = [{ x: 0, y: 0, z: 0, w: 1 }, { x: 0, y: 1, z: 0, w: 0 }][pano.step];
-  pano.layers.push(mk(orient));
+  pano.layers.push(layer);
   const others = Array.from(session.renderState.layers).filter(l => !pano.layers.includes(l));
   session.updateRenderState({ layers: [...pano.layers, ...others] });
-  log('layer creati');
 }
 
-// un passo per frame: layer -> decodifica coppia -> scrittura coppia nello stesso frame
+// un passo per frame: decodifica la coppia -> crea il layer -> scrive i due occhi nello stesso frame
 function pano360Step(frame) {
-  if (!pano || pano.busy || pano.step >= PANO_STEPS || !renderer.xr.isPresenting) return;
+  if (!pano || pano.busy || pano.step >= PANO_ORIENT.length || !renderer.xr.isPresenting) return;
 
   if (!pano.bmps) {
     pano.busy = true;
     const n = pano.step === 0 ? ['Lf', 'Rf'] : ['Lr', 'Rr'];
     (async () => {
       const b = [];
-      for (const k of n) {
-        log('decodifico ' + k);
-        b.push(await createImageBitmap(pano.sel[k], { imageOrientation: 'flipY' }));
-        log('decodificato ' + k);
-      }
+      for (const k of n) b.push(await createImageBitmap(pano.sel[k], { imageOrientation: 'flipY' }));
       pano.bmps = b;
     })().catch(e => log('ERRORE decodifica: ' + e)).finally(() => { pano.busy = false; });
     return;
@@ -320,39 +315,35 @@ function pano360Step(frame) {
 
   if (pano.layers.length <= pano.step) {
     pano.busy = true;
-    buildPanoLayers().catch(e => log('ERRORE layer: ' + e)).finally(() => { pano.busy = false; });
+    buildPanoLayer().catch(e => log('ERRORE layer: ' + e)).finally(() => { pano.busy = false; });
     return;
   }
 
   if (!frame) return;
-  log('scrivo nel layer');
   try {
     const gl = renderer.getContext();
     const binding = renderer.xr.getBinding();
     const layer = pano.layers[pano.step];
-    ['left', 'right'].slice(0, PANO_EYES).forEach((eye, i) => {
+    ['left', 'right'].forEach((eye, i) => {
       const sub = binding.getSubImage(layer, frame, eye);
       const v = sub.viewport;
       gl.bindTexture(gl.TEXTURE_2D_ARRAY, sub.colorTexture);
-
-      const HH = Math.min(PANO_H, LAY_H);
-      const c = bitmapToGLCanvas(pano.bmps[i], PANO_W, HH);
+      const c = bitmapToGLCanvas(pano.bmps[i], PANO_W, PANO_H);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-      gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, v.x, v.y, sub.imageIndex || 0, PANO_W, HH, 1, gl.RGBA, gl.UNSIGNED_BYTE, c);
-
+      gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, v.x, v.y, sub.imageIndex || 0, PANO_W, PANO_H, 1, gl.RGBA, gl.UNSIGNED_BYTE, c);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
       const loseExt = c.getContext('webgl2').getExtension('WEBGL_lose_context');
       if (loseExt) loseExt.loseContext();
       c.width = 1; c.height = 1;
-
-      log('360 ' + (pano.step ? 'retro ' : 'fronte ') + eye + ' GL ' + gl.getError());
       pano.bmps[i].close();
+      log('360 ' + (pano.step ? 'retro ' : 'fronte ') + eye + ' GL ' + gl.getError());
     });
   } catch (e) { log('ERRORE disegno 360: ' + e); }
-  pano.bmps.forEach(b => b.close());
   pano.bmps = null;
   pano.step++;
 }
+
+
 
 
 // ============================================================
