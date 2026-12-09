@@ -21,7 +21,7 @@ function log(msg) {
   try { localStorage.setItem('logsalvato', logBox.textContent); } catch (e) { }
 }
 try { logBox.textContent = localStorage.getItem('logsalvato') || ''; } catch (e) { }
-log('main.js caricato - versione 42');
+log('main.js caricato - versione 43');
 
 
 // ============================================================
@@ -221,7 +221,7 @@ const PANO_W = Math.round(7200 * PANO_S), PANO_H = Math.round(5600 * PANO_S);
 const PANO_STEPS = 1;   // 1 = solo fronte, 2 = fronte e retro
 let pano = null;      // { sel, step, layers, busy, bmps }
 const tileCanvas = new OffscreenCanvas(PANO_W, 512);
-const tileCtx = tileCanvas.getContext('2d', { alpha: false });
+const tileCtx = tileCanvas.getContext('2d', { alpha: false, willReadFrequently: true });
 
 function start360(files) {
   const f = n => files.find(x => x.name.toLowerCase().startsWith(n));
@@ -283,7 +283,7 @@ function pano360Step(frame) {
     const gl = renderer.getContext();
     const binding = renderer.xr.getBinding();
     const layer = pano.layers[pano.step];
-       ['left', 'right'].forEach((eye, i) => {
+    ['left', 'right'].forEach((eye, i) => {
       const sub = binding.getSubImage(layer, frame, eye);
       const v = sub.viewport;
       gl.bindTexture(gl.TEXTURE_2D_ARRAY, sub.colorTexture);
@@ -293,6 +293,7 @@ function pano360Step(frame) {
         gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, v.x, v.y + y, sub.imageIndex || 0, PANO_W, h, 1, gl.RGBA, gl.UNSIGNED_BYTE, tileCanvas);
       }
       log('360 ' + (pano.step ? 'retro ' : 'fronte ') + eye + ' GL ' + gl.getError());
+      pano.bmps[i].close();
     });
   } catch (e) { log('ERRORE disegno 360: ' + e); }
   pano.bmps.forEach(b => b.close());
