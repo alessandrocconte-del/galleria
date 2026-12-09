@@ -21,7 +21,7 @@ function log(msg) {
   try { localStorage.setItem('logsalvato', logBox.textContent); } catch (e) { }
 }
 try { logBox.textContent = localStorage.getItem('logsalvato') || ''; } catch (e) { }
-log('main.js caricato - versione 52');
+log('main.js caricato - versione 53');
 
 
 // ============================================================
@@ -218,7 +218,7 @@ function changePhoto(d) {
 // ============================================================
 const PANO_S = 1;   // PROVA: 1 = risoluzione piena
 const PANO_W = Math.round(7200 * PANO_S), PANO_H = Math.round(5600 * PANO_S);
-const PANO_STEPS = 1;   // 1 = solo fronte, 2 = fronte e retro
+const PANO_STEPS = 2;   // 1 = solo fronte, 2 = fronte e retro
 const PANO_EYES = 2;
 const LAY_W = 7200, LAY_H = 5600, LAY_HA = 180, LAY_VA = 70;
 let pano = null;      // { sel, step, layers, busy, bmps }
@@ -292,8 +292,8 @@ async function buildPanoLayers() {
     upperVerticalAngle: LAY_VA * deg, lowerVerticalAngle: -LAY_VA * deg,
     transform: new XRRigidTransform({ x: 0, y: 1.6, z: 0 }, orientation)
   });
-  const orient = [{ x: 0, y: 0, z: 0, w: 1 }, { x: 0, y: 1, z: 0, w: 0 }].slice(0, PANO_STEPS);
-  pano.layers = orient.map(mk);
+  const orient = [{ x: 0, y: 0, z: 0, w: 1 }, { x: 0, y: 1, z: 0, w: 0 }][pano.step];
+  pano.layers.push(mk(orient));
   const others = Array.from(session.renderState.layers).filter(l => !pano.layers.includes(l));
   session.updateRenderState({ layers: [...pano.layers, ...others] });
   log('layer creati');
@@ -318,7 +318,7 @@ function pano360Step(frame) {
     return;
   }
 
-  if (!pano.layers.length) {
+  if (pano.layers.length <= pano.step) {
     pano.busy = true;
     buildPanoLayers().catch(e => log('ERRORE layer: ' + e)).finally(() => { pano.busy = false; });
     return;
