@@ -21,7 +21,7 @@ function log(msg) {
   try { localStorage.setItem('logsalvato', logBox.textContent); } catch (e) { }
 }
 try { logBox.textContent = localStorage.getItem('logsalvato') || ''; } catch (e) { }
-log('main.js caricato - versione 56');
+log('main.js caricato - versione 57');
 
 
 // ============================================================
@@ -309,11 +309,13 @@ function pano360Step(frame) {
     const n = pano.step === 0 ? ['Lf', 'Rf'] : ['Lr', 'Rr'];
     (async () => {
       const b = [];
+      const t0 = performance.now();
       for (const k of n) b.push(await createImageBitmap(pano.sel[k], { imageOrientation: 'flipY' }));
       if (b[0].width !== b[1].width || b[0].height !== b[1].height) throw new Error('i due occhi hanno dimensioni diverse');
       if (b[0].width > 8192 || b[0].height > 8192) throw new Error('file troppo grande per un layer (max 8192 px)');
       pano.w = b[0].width; pano.h = b[0].height;
       pano.bmps = b;
+      log('decodifica ' + Math.round(performance.now() - t0) + ' ms');
     })().catch(e => log('ERRORE decodifica: ' + e)).finally(() => { pano.busy = false; });
     return;
   }
@@ -325,6 +327,7 @@ function pano360Step(frame) {
   }
 
   if (!frame) return;
+  const t1 = performance.now();
   try {
     const gl = renderer.getContext();
     const binding = renderer.xr.getBinding();
@@ -343,6 +346,7 @@ function pano360Step(frame) {
       pano.bmps[i].close();
       log('360 ' + (pano.step ? 'retro ' : 'fronte ') + eye + ' GL ' + gl.getError());
     });
+    log('scrittura ' + Math.round(performance.now() - t1) + ' ms');
   } catch (e) { log('ERRORE disegno 360: ' + e); }
   pano.bmps = null;
   pano.step++;
