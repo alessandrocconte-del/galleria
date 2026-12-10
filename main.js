@@ -21,7 +21,7 @@ function log(msg) {
   try { localStorage.setItem('logsalvato', logBox.textContent); } catch (e) { }
 }
 try { logBox.textContent = localStorage.getItem('logsalvato') || ''; } catch (e) { }
-log('main.js caricato - versione 58');
+log('main.js caricato - versione 59');
 
 
 // ============================================================
@@ -205,24 +205,31 @@ const prevStick = {};
 
 // passa alla foto successiva (d = 1) o precedente (d = -1), in modo circolare
 function changePhoto(d) {
+  if (pano && pano.sets && pano.sets.length > 1) { changePano(d); return; }
   if (photoFiles.length < 2) return;
   currentIndex = (currentIndex + d + photoFiles.length) % photoFiles.length;
   log('foto ' + (currentIndex + 1) + '/' + photoFiles.length);
   loadPhoto(currentIndex).catch(e => log('ERRORE foto: ' + e));
 }
 
+
+
+
 // ============================================================
-// 9. PANORAMA 360 STEREO (due layer equirettangolari da 180 gradi)
+// 9. PANORAMA 360 STEREO (due layer equirettangolari da 180 gradi) + SLIDESHOW
+// Ogni serie = 4 file: ..L_fronte, ..L_retro, ..R_fronte, ..R_retro (png o jpg).
 // Fronte: azimut -90..+90. Retro: stesso layer ruotato di 180 gradi.
 // Le due parti hanno un piccolo margine di sovrapposizione: le dimensioni
 // (e quindi l'angolo del layer) si leggono dai file, a 40 pixel per grado.
 // Ordine per ogni metà: decodifica dei due file -> creazione del layer
 // -> scrittura dei pixel nel frame successivo. Un layer lasciato vuoto
 // e inattivo per qualche secondo manda in crash il browser del Quest.
+// Si possono scegliere piu' serie insieme: tasto B/Y (come per le foto) = successiva/precedente.
 // ============================================================
 const PANO_PPD = 40;                       // pixel per grado dei file prodotti dallo script
+const PANO_PRELOAD = true;                 // decodifica in anticipo la coppia fronte della serie successiva
 const PANO_ORIENT = [{ x: 0, y: 0, z: 0, w: 1 }, { x: 0, y: 1, z: 0, w: 0 }];   // fronte, retro
-let pano = null;      // { sel, step, layers, busy, bmps, w, h }
+let pano = null;      // { sets, idx, sel, step, layers, busy, bmps, w, h, gen, pre }
 
 // copia 1:1 di un bitmap in un canvas WebGL (i pixel viaggiano GPU -> GPU)
 function bitmapToGLCanvas(bmp, W, H) {
@@ -264,65 +271,148 @@ function bitmapToGLCanvas(bmp, W, H) {
   return canvas;
 }
 
-// riconosce i quattro file scelti (..L_fronte, ..L_retro, ..R_fronte, ..R_retro) e prepara il 360
+// raggruppa i file scelti in serie, dal nome: <prefisso>_L_fronte.png, <prefisso>_R_retro.jpg, ...
+function groupPanoSets(files) {
+  const map = new Map();
+  for (const f of files) {
+    const m = f.name.match(/^(.*?)[_\- ]?([lr])_(fronte|retro)\.(png|jpe?g)$/i);
+    if (!m) continue;
+    const key = m[1].toLowerCase();
+    if (!map.has(key)) map.set(key, { name: m[1] || '(senza nome)' });
+    map.get(key)[m[2].toUpperCase() + m[3][0].toLowerCase()] = f;     // Lf, Lr, Rf, Rr
+  }
+  return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+}
+
+// libera i bitmap decodificati (serie corrente e precaricata) e annulla il precarico in corso
+function panoFreeBitmaps() {
+  if (!pano) return;
+  if (pano.bmps) pano.bmps.forEach(b => b.close());
+  pano.bmps = null;
+  if (pano.pre) {
+    pano.pre.dead = true;
+    if (pano.pre.bmps) pano.pre.bmps.forEach(b => b.close());
+    pano.pre = null;
+  }
+}
+
+// prepara il 360 con le serie scelte (si parte dalla prima)
 function start360(files) {
-  const f = n => files.find(x => new RegExp('(^|[^a-z0-9])' + n).test(x.name.toLowerCase()));
-  const sel = { Lf: f('l_fronte'), Lr: f('l_retro'), Rf: f('r_fronte'), Rr: f('r_retro') };
-  if (Object.values(sel).some(x => !x)) { log('servono i 4 file: L_fronte, L_retro, R_fronte, R_retro'); return; }
+  const all = groupPanoSets(files);
+  const sets = all.filter(s => s.Lf && s.Lr && s.Rf && s.Rr);
+  if (all.length > sets.length) log((all.length - sets.length) + ' serie incomplete ignorate');
+  if (!sets.length) { log('servono i 4 file di una serie: L_fronte, L_retro, R_fronte, R_retro'); return; }
+  panoFreeBitmaps();
   if (photoBitmap) { photoBitmap.close(); photoBitmap = undefined; }
   if (photoBitmapR) { photoBitmapR.close(); photoBitmapR = undefined; }
   photoFiles = [];
   photoFisheye = true;          // blocca le levette di spostamento
-  pano = { sel, step: 0, layers: [], busy: false, bmps: null, w: 0, h: 0 };
-  log('360: file ok, entra in VR');
+  pano = { sets, idx: 0, sel: sets[0], step: 0, layers: [], busy: false, bmps: null, w: 0, h: 0, gen: 0, pre: null };
+  log('360: ' + sets.length + (sets.length === 1 ? ' serie' : ' serie (B/Y per cambiare)') + ', entra in VR');
+}
+
+// passa alla serie successiva (d = 1) o precedente (d = -1), in modo circolare
+function changePano(d) {
+  const p = pano;
+  const idx = (p.idx + d + p.sets.length) % p.sets.length;
+  // 1. annulla ogni lavoro in corso (decodifiche e creazioni di layer di quella serie)
+  p.gen++;
+  p.busy = false;
+  if (p.bmps) { p.bmps.forEach(b => b.close()); p.bmps = null; }
+  // 2. se la coppia fronte di questa serie era gia' pronta la riusa, altrimenti scarta il precarico
+  let pre = null;
+  if (p.pre) {
+    if (p.pre.idx === idx && p.pre.bmps) pre = p.pre.bmps;
+    else { p.pre.dead = true; if (p.pre.bmps) p.pre.bmps.forEach(b => b.close()); }
+    p.pre = null;
+  }
+  // 3. toglie e distrugge i layer della serie corrente
+  const gone = p.layers;
+  p.layers = [];
+  const session = renderer.xr.getSession();
+  if (session) {
+    const others = Array.from(session.renderState.layers).filter(l => !gone.includes(l));
+    session.updateRenderState({ layers: others });
+  }
+  gone.forEach(l => { try { l.destroy(); } catch (e) { } });
+  // 4. riparte dalla nuova serie
+  p.idx = idx; p.sel = p.sets[idx]; p.step = 0; p.w = 0; p.h = 0;
+  if (pre) { p.bmps = pre; p.w = pre[0].width; p.h = pre[0].height; }
+  log('360 ' + (idx + 1) + '/' + p.sets.length + ': ' + p.sel.name + (pre ? ' (precaricata)' : ''));
+}
+
+// decodifica in anticipo la coppia fronte della serie successiva (solo a serie corrente finita)
+function panoPreload() {
+  if (!PANO_PRELOAD || !pano || pano.sets.length < 2 || pano.pre || pano.busy) return;
+  const idx = (pano.idx + 1) % pano.sets.length;
+  const set = pano.sets[idx];
+  const pre = { idx, bmps: null, dead: false };
+  pano.pre = pre;
+  (async () => {
+    const t0 = performance.now();
+    const b = [];
+    for (const k of ['Lf', 'Rf']) {
+      b.push(await createImageBitmap(set[k], { imageOrientation: 'flipY' }));
+      if (pre.dead) { b.forEach(x => x.close()); return; }
+    }
+    pre.bmps = b;
+    log('precaricata ' + set.name + ' ' + Math.round(performance.now() - t0) + ' ms');
+  })().catch(e => log('ERRORE precarico: ' + e));
 }
 
 // crea il layer della metà corrente (step 0 = fronte, 1 = retro), con le dimensioni dei file
 async function buildPanoLayer() {
+  const p = pano, gen = p.gen;
   const session = renderer.xr.getSession();
   const glBinding = renderer.xr.getBinding();
   const refSpace = await session.requestReferenceSpace('local-floor');
+  if (gen !== p.gen) return;                  // nel frattempo e' stata cambiata serie
   const deg = Math.PI / 180;
-  const ha = pano.w / PANO_PPD;               // ampiezza orizzontale (gradi), compresa la sovrapposizione
-  const va = pano.h / PANO_PPD / 2;           // limite verticale (gradi)
+  const ha = p.w / PANO_PPD;                  // ampiezza orizzontale (gradi), compresa la sovrapposizione
+  const va = p.h / PANO_PPD / 2;              // limite verticale (gradi)
   const layer = glBinding.createEquirectLayer({
     space: refSpace,
-    viewPixelWidth: pano.w, viewPixelHeight: pano.h,
+    viewPixelWidth: p.w, viewPixelHeight: p.h,
     isStatic: true, layout: 'stereo', textureType: 'texture-array',
     radius: 0,
     centralHorizontalAngle: ha * deg,
     upperVerticalAngle: va * deg, lowerVerticalAngle: -va * deg,
-    transform: new XRRigidTransform({ x: 0, y: 1.6, z: 0 }, PANO_ORIENT[pano.step])
+    transform: new XRRigidTransform({ x: 0, y: 1.6, z: 0 }, PANO_ORIENT[p.step])
   });
-  pano.layers.push(layer);
-  const others = Array.from(session.renderState.layers).filter(l => !pano.layers.includes(l));
-  session.updateRenderState({ layers: [...pano.layers, ...others] });
-  log('layer ' + pano.w + 'x' + pano.h + ' ' + ha.toFixed(2) + ' gradi');
+  p.layers.push(layer);
+  const others = Array.from(session.renderState.layers).filter(l => !p.layers.includes(l));
+  session.updateRenderState({ layers: [...p.layers, ...others] });
+  log('layer ' + p.w + 'x' + p.h + ' ' + ha.toFixed(2) + ' gradi');
 }
 
 // un passo per frame: decodifica la coppia -> crea il layer -> scrive i due occhi nello stesso frame
 function pano360Step(frame) {
-  if (!pano || pano.busy || pano.step >= PANO_ORIENT.length || !renderer.xr.isPresenting) return;
+  if (!pano || !renderer.xr.isPresenting) return;
+  if (pano.step >= PANO_ORIENT.length) { panoPreload(); return; }     // serie finita: prepara la prossima
+  if (pano.busy) return;
 
   if (!pano.bmps) {
-    pano.busy = true;
-    const n = pano.step === 0 ? ['Lf', 'Rf'] : ['Lr', 'Rr'];
+    const p = pano, gen = p.gen, sel = p.sel;
+    p.busy = true;
+    const n = p.step === 0 ? ['Lf', 'Rf'] : ['Lr', 'Rr'];
     (async () => {
-      const b = [];
       const t0 = performance.now();
-      for (const k of n) b.push(await createImageBitmap(pano.sel[k], { imageOrientation: 'flipY' }));
+      const b = [];
+      for (const k of n) b.push(await createImageBitmap(sel[k], { imageOrientation: 'flipY' }));
+      if (gen !== p.gen) { b.forEach(x => x.close()); return; }       // nel frattempo e' stata cambiata serie
       if (b[0].width !== b[1].width || b[0].height !== b[1].height) throw new Error('i due occhi hanno dimensioni diverse');
       if (b[0].width > 8192 || b[0].height > 8192) throw new Error('file troppo grande per un layer (max 8192 px)');
-      pano.w = b[0].width; pano.h = b[0].height;
-      pano.bmps = b;
+      p.w = b[0].width; p.h = b[0].height;
+      p.bmps = b;
       log('decodifica ' + Math.round(performance.now() - t0) + ' ms');
-    })().catch(e => log('ERRORE decodifica: ' + e)).finally(() => { pano.busy = false; });
+    })().catch(e => log('ERRORE decodifica: ' + e)).finally(() => { if (gen === p.gen) p.busy = false; });
     return;
   }
 
   if (pano.layers.length <= pano.step) {
-    pano.busy = true;
-    buildPanoLayer().catch(e => log('ERRORE layer: ' + e)).finally(() => { pano.busy = false; });
+    const p = pano, gen = p.gen;
+    p.busy = true;
+    buildPanoLayer().catch(e => log('ERRORE layer: ' + e)).finally(() => { if (gen === p.gen) p.busy = false; });
     return;
   }
 
@@ -354,13 +444,13 @@ function pano360Step(frame) {
       pano.bmps[i].close();
       log('360 ' + (pano.step ? 'retro ' : 'fronte ') + eye + ' GL ' + gl.getError() + ' ' + Math.round(performance.now() - t2) + ' ms');
     });
-
-
     log('scrittura ' + Math.round(performance.now() - t1) + ' ms');
   } catch (e) { log('ERRORE disegno 360: ' + e); }
   pano.bmps = null;
   pano.step++;
 }
+
+
 
 
 
@@ -639,6 +729,6 @@ renderer.xr.addEventListener('sessionend', () => {
   photoLayer = undefined;
   builtFor = null;
   photoDrawn = false;
-  if (pano) { pano.layers = []; pano.step = 0; if (pano.bmps) pano.bmps.forEach(b => b.close()); pano.bmps = null; pano.busy = false; }
+   if (pano) { pano.gen++; pano.layers = []; pano.step = 0; panoFreeBitmaps(); pano.busy = false; }
 });
 renderer.setAnimationLoop(animate);
