@@ -21,7 +21,7 @@ function log(msg) {
   try { localStorage.setItem('logsalvato', logBox.textContent); } catch (e) { }
 }
 try { logBox.textContent = localStorage.getItem('logsalvato') || ''; } catch (e) { }
-log('main.js caricato - versione 57');
+log('main.js caricato - versione 58');
 
 
 // ============================================================
@@ -332,20 +332,30 @@ function pano360Step(frame) {
     const gl = renderer.getContext();
     const binding = renderer.xr.getBinding();
     const layer = pano.layers[pano.step];
+
+    const DIRETTO = true;     // true = bitmap direttamente nel layer; false = vecchia strada via canvas GL
     ['left', 'right'].forEach((eye, i) => {
+      const t2 = performance.now();
       const sub = binding.getSubImage(layer, frame, eye);
       const v = sub.viewport;
       gl.bindTexture(gl.TEXTURE_2D_ARRAY, sub.colorTexture);
-      const c = bitmapToGLCanvas(pano.bmps[i], pano.w, pano.h);
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-      gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, v.x, v.y, sub.imageIndex || 0, pano.w, pano.h, 1, gl.RGBA, gl.UNSIGNED_BYTE, c);
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-      const loseExt = c.getContext('webgl2').getExtension('WEBGL_lose_context');
-      if (loseExt) loseExt.loseContext();
-      c.width = 1; c.height = 1;
+      if (DIRETTO) {
+        // il bitmap e' gia' capovolto alla decodifica (flipY), quindi nessun capovolgimento qui
+        gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, v.x, v.y, sub.imageIndex || 0, pano.w, pano.h, 1, gl.RGBA, gl.UNSIGNED_BYTE, pano.bmps[i]);
+      } else {
+        const c = bitmapToGLCanvas(pano.bmps[i], pano.w, pano.h);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+        gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, v.x, v.y, sub.imageIndex || 0, pano.w, pano.h, 1, gl.RGBA, gl.UNSIGNED_BYTE, c);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        const loseExt = c.getContext('webgl2').getExtension('WEBGL_lose_context');
+        if (loseExt) loseExt.loseContext();
+        c.width = 1; c.height = 1;
+      }
       pano.bmps[i].close();
-      log('360 ' + (pano.step ? 'retro ' : 'fronte ') + eye + ' GL ' + gl.getError());
+      log('360 ' + (pano.step ? 'retro ' : 'fronte ') + eye + ' GL ' + gl.getError() + ' ' + Math.round(performance.now() - t2) + ' ms');
     });
+
+
     log('scrittura ' + Math.round(performance.now() - t1) + ' ms');
   } catch (e) { log('ERRORE disegno 360: ' + e); }
   pano.bmps = null;
