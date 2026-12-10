@@ -21,7 +21,7 @@ function log(msg) {
   try { localStorage.setItem('logsalvato', logBox.textContent); } catch (e) { }
 }
 try { logBox.textContent = localStorage.getItem('logsalvato') || ''; } catch (e) { }
-log('main.js caricato - versione 54');
+log('main.js caricato - versione 55');
 
 
 // ============================================================
@@ -267,7 +267,7 @@ function bitmapToGLCanvas(bmp, W, H) {
 
 // riconosce i quattro file scelti (L_fronte, L_retro, R_fronte, R_retro) e prepara il 360
 function start360(files) {
-  const f = n => files.find(x => x.name.toLowerCase().startsWith(n));
+  const f = n => files.find(x => new RegExp('(^|[^a-z0-9])' + n).test(x.name.toLowerCase()));
   const sel = { Lf: f('l_fronte'), Lr: f('l_retro'), Rf: f('r_fronte'), Rr: f('r_retro') };
   if (Object.values(sel).some(x => !x)) { log('servono i 4 file: L_fronte, L_retro, R_fronte, R_retro'); return; }
   if (photoBitmap) { photoBitmap.close(); photoBitmap = undefined; }
