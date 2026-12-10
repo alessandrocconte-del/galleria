@@ -21,7 +21,7 @@ function log(msg) {
   try { localStorage.setItem('logsalvato', logBox.textContent); } catch (e) { }
 }
 try { logBox.textContent = localStorage.getItem('logsalvato') || ''; } catch (e) { }
-log('main.js caricato - versione 55');
+log('main.js caricato - versione 56');
 
 
 // ============================================================
@@ -211,19 +211,18 @@ function changePhoto(d) {
   loadPhoto(currentIndex).catch(e => log('ERRORE foto: ' + e));
 }
 
-
-
 // ============================================================
 // 9. PANORAMA 360 STEREO (due layer equirettangolari da 180 gradi)
 // Fronte: azimut -90..+90. Retro: stesso layer ruotato di 180 gradi.
+// Le due parti hanno un piccolo margine di sovrapposizione: le dimensioni
+// (e quindi l'angolo del layer) si leggono dai file, a 40 pixel per grado.
 // Ordine per ogni metà: decodifica dei due file -> creazione del layer
 // -> scrittura dei pixel nel frame successivo. Un layer lasciato vuoto
 // e inattivo per qualche secondo manda in crash il browser del Quest.
 // ============================================================
-const PANO_W = 7200, PANO_H = 5600;        // pixel per occhio, per metà
-const PANO_HA = 180, PANO_VA = 70;         // ampiezza orizzontale e limite verticale (gradi)
+const PANO_PPD = 40;                       // pixel per grado dei file prodotti dallo script
 const PANO_ORIENT = [{ x: 0, y: 0, z: 0, w: 1 }, { x: 0, y: 1, z: 0, w: 0 }];   // fronte, retro
-let pano = null;      // { sel, step, layers, busy, bmps }
+let pano = null;      // { sel, step, layers, busy, bmps, w, h }
 
 // copia 1:1 di un bitmap in un canvas WebGL (i pixel viaggiano GPU -> GPU)
 function bitmapToGLCanvas(bmp, W, H) {
@@ -265,7 +264,7 @@ function bitmapToGLCanvas(bmp, W, H) {
   return canvas;
 }
 
-// riconosce i quattro file scelti (L_fronte, L_retro, R_fronte, R_retro) e prepara il 360
+// riconosce i quattro file scelti (..L_fronte, ..L_retro, ..R_fronte, ..R_retro) e prepara il 360
 function start360(files) {
   const f = n => files.find(x => new RegExp('(^|[^a-z0-9])' + n).test(x.name.toLowerCase()));
   const sel = { Lf: f('l_fronte'), Lr: f('l_retro'), Rf: f('r_fronte'), Rr: f('r_retro') };
@@ -274,28 +273,31 @@ function start360(files) {
   if (photoBitmapR) { photoBitmapR.close(); photoBitmapR = undefined; }
   photoFiles = [];
   photoFisheye = true;          // blocca le levette di spostamento
-  pano = { sel, step: 0, layers: [], busy: false, bmps: null };
+  pano = { sel, step: 0, layers: [], busy: false, bmps: null, w: 0, h: 0 };
   log('360: file ok, entra in VR');
 }
 
-// crea il layer della metà corrente (step 0 = fronte, 1 = retro)
+// crea il layer della metà corrente (step 0 = fronte, 1 = retro), con le dimensioni dei file
 async function buildPanoLayer() {
   const session = renderer.xr.getSession();
   const glBinding = renderer.xr.getBinding();
   const refSpace = await session.requestReferenceSpace('local-floor');
   const deg = Math.PI / 180;
+  const ha = pano.w / PANO_PPD;               // ampiezza orizzontale (gradi), compresa la sovrapposizione
+  const va = pano.h / PANO_PPD / 2;           // limite verticale (gradi)
   const layer = glBinding.createEquirectLayer({
     space: refSpace,
-    viewPixelWidth: PANO_W, viewPixelHeight: PANO_H,
+    viewPixelWidth: pano.w, viewPixelHeight: pano.h,
     isStatic: true, layout: 'stereo', textureType: 'texture-array',
     radius: 0,
-    centralHorizontalAngle: PANO_HA * deg,
-    upperVerticalAngle: PANO_VA * deg, lowerVerticalAngle: -PANO_VA * deg,
+    centralHorizontalAngle: ha * deg,
+    upperVerticalAngle: va * deg, lowerVerticalAngle: -va * deg,
     transform: new XRRigidTransform({ x: 0, y: 1.6, z: 0 }, PANO_ORIENT[pano.step])
   });
   pano.layers.push(layer);
   const others = Array.from(session.renderState.layers).filter(l => !pano.layers.includes(l));
   session.updateRenderState({ layers: [...pano.layers, ...others] });
+  log('layer ' + pano.w + 'x' + pano.h + ' ' + ha.toFixed(2) + ' gradi');
 }
 
 // un passo per frame: decodifica la coppia -> crea il layer -> scrive i due occhi nello stesso frame
@@ -308,6 +310,9 @@ function pano360Step(frame) {
     (async () => {
       const b = [];
       for (const k of n) b.push(await createImageBitmap(pano.sel[k], { imageOrientation: 'flipY' }));
+      if (b[0].width !== b[1].width || b[0].height !== b[1].height) throw new Error('i due occhi hanno dimensioni diverse');
+      if (b[0].width > 8192 || b[0].height > 8192) throw new Error('file troppo grande per un layer (max 8192 px)');
+      pano.w = b[0].width; pano.h = b[0].height;
       pano.bmps = b;
     })().catch(e => log('ERRORE decodifica: ' + e)).finally(() => { pano.busy = false; });
     return;
@@ -328,9 +333,9 @@ function pano360Step(frame) {
       const sub = binding.getSubImage(layer, frame, eye);
       const v = sub.viewport;
       gl.bindTexture(gl.TEXTURE_2D_ARRAY, sub.colorTexture);
-      const c = bitmapToGLCanvas(pano.bmps[i], PANO_W, PANO_H);
+      const c = bitmapToGLCanvas(pano.bmps[i], pano.w, pano.h);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-      gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, v.x, v.y, sub.imageIndex || 0, PANO_W, PANO_H, 1, gl.RGBA, gl.UNSIGNED_BYTE, c);
+      gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, v.x, v.y, sub.imageIndex || 0, pano.w, pano.h, 1, gl.RGBA, gl.UNSIGNED_BYTE, c);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
       const loseExt = c.getContext('webgl2').getExtension('WEBGL_lose_context');
       if (loseExt) loseExt.loseContext();
@@ -342,7 +347,6 @@ function pano360Step(frame) {
   pano.bmps = null;
   pano.step++;
 }
-
 
 
 
