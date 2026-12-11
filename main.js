@@ -21,7 +21,7 @@ function log(msg) {
   try { localStorage.setItem('logsalvato', logBox.textContent); } catch (e) { }
 }
 try { logBox.textContent = localStorage.getItem('logsalvato') || ''; } catch (e) { }
-log('main.js caricato - versione 66');
+log('main.js caricato - versione 67');
 
 
 // ============================================================
@@ -40,7 +40,7 @@ const PROVA_SENZA_CONVERSIONE = false;      // TEMPORANEA: true = niente convers
 
 // ============================================================
 // 4. INTERFACCIA SULLA PAGINA (visibile prima di entrare in VR)
-// Selettore di file e casella "fisheye"
+// Selettore di file e caselle "caselle fisheye, stereo e 360"
 // ============================================================
 
 // --- selettore di file ---
@@ -62,37 +62,26 @@ picker.addEventListener('change', () => {
   loadPhoto(0).catch(e => log('ERRORE foto: ' + e));
 });
 
-// --- casella "fisheye" (vale per tutte le foto scelte in quel momento) ---
-const fishBox = document.createElement('input');
-fishBox.type = 'checkbox';
-fishBox.style.cssText = 'position:fixed;top:60px;right:60px;z-index:10;transform:scale(2.5)';
-document.body.appendChild(fishBox);
-const fishLabel = document.createElement('span');
-fishLabel.textContent = 'fisheye';
-fishLabel.style.cssText = 'position:fixed;top:60px;right:0;z-index:10;color:#fff;font-size:18px';
-document.body.appendChild(fishLabel);
-let photoFlags = [];                  // un valore true/false per ogni foto scelta
-
-// --- casella "stereo" (file sopra-sotto: sopra occhio sinistro, sotto destro) ---
-const stereoBox = document.createElement('input');
-stereoBox.type = 'checkbox';
-stereoBox.style.cssText = 'position:fixed;top:110px;right:60px;z-index:10;transform:scale(2.5)';
-document.body.appendChild(stereoBox);
-const stereoLabel = document.createElement('span');
-stereoLabel.textContent = 'stereo';
-stereoLabel.style.cssText = 'position:fixed;top:110px;right:0;z-index:10;color:#fff;font-size:18px';
-document.body.appendChild(stereoLabel);
-let photoStereoFlags = [];            // true/false per ogni foto: file sopra-sotto
-
-// --- casella "360" (quattro file: L_fronte, L_retro, R_fronte, R_retro) ---
-const box360 = document.createElement('input');
-box360.type = 'checkbox';
-box360.style.cssText = 'position:fixed;top:160px;right:60px;z-index:10;transform:scale(2.5)';
-document.body.appendChild(box360);
-const label360 = document.createElement('span');
-label360.textContent = '360';
-label360.style.cssText = 'position:fixed;top:160px;right:0;z-index:10;color:#fff;font-size:18px';
-document.body.appendChild(label360);
+// --- le tre caselle (fisheye, stereo, 360): colonna al centro, con le scritte a destra ---
+const boxPanel = document.createElement('div');
+boxPanel.style.cssText = 'position:fixed;top:60px;left:50%;transform:translateX(-50%);z-index:10;display:grid;grid-template-columns:auto auto;column-gap:16px;row-gap:16px;align-items:center;justify-items:start';
+document.body.appendChild(boxPanel);
+function addBox(text) {
+  const box = document.createElement('input');
+  box.type = 'checkbox';
+  box.style.cssText = 'width:32px;height:32px;margin:0';
+  const label = document.createElement('span');
+  label.textContent = text;
+  label.style.cssText = 'color:#fff;font-size:22px';
+  boxPanel.appendChild(box);
+  boxPanel.appendChild(label);
+  return box;
+}
+const fishBox = addBox('fisheye');       // vale per tutte le foto scelte in quel momento
+const stereoBox = addBox('stereo');      // file sopra-sotto: sopra occhio sinistro, sotto destro
+const box360 = addBox('360');            // quattro file per serie: L_fronte, L_retro, R_fronte, R_retro
+let photoFlags = [];                     // un valore true/false per ogni foto scelta
+let photoStereoFlags = [];               // true/false per ogni foto: file sopra-sotto
 
 
 // ============================================================
