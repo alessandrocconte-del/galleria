@@ -21,7 +21,7 @@ function log(msg) {
   try { localStorage.setItem('logsalvato', logBox.textContent); } catch (e) { }
 }
 try { logBox.textContent = localStorage.getItem('logsalvato') || ''; } catch (e) { }
-log('main.js caricato - versione 64');
+log('main.js caricato - versione 65');
 
 
 // ============================================================
@@ -32,8 +32,8 @@ let currentIndex = 0;                 // foto attualmente mostrata
 const EQ_W = 8192, EQ_H = 4570;       // dimensioni (pixel) del layer equirettangolare per i fisheye
 let thetaMaxDeg = 93.7;                 // metà dell'angolo diagonale della lente (gradi)
 let kProj = 0;                        // forma della proiezione: 0 = equidistante
-const PROVA_SENZA_CONVERSIONE = true;      // TEMPORANEA: true = niente conversione, scrive il fisheye grezzo
-const subTex = [];          // TEST: texture dei layer fisheye, da cancellare quando il layer viene distrutto
+const PROVA_SENZA_CONVERSIONE = false;      // TEMPORANEA: true = niente conversione, scrive il fisheye grezzo
+
 
 
 
@@ -170,6 +170,7 @@ async function loadPhoto(i) {
 let photoLayer, builtFor = null, building = false;
 let lastBuiltStereo = false;
 async function buildLayer() {
+  eqKey = null;
   const session = renderer.xr.getSession();
   const glBinding = renderer.xr.getBinding();
   const refSpace = await session.requestReferenceSpace('local-floor');
@@ -459,33 +460,32 @@ function pano360Step(frame) {
 // 10. LAYER EQUIRETTANGOLARE PER LE FOTO FISHEYE
 // Una cupola di 190 x 106 gradi attorno a te, disegnata dal compositor.
 // ============================================================
+let eqKey = null;     // configurazione del layer equirettangolare esistente (per riusarlo)
 async function buildEquirectLayer() {
+  const key = photoStereo ? 'stereo' : 'mono';
+  if (photoLayer && eqKey === key) { photoDrawn = false; return; }    // TEST: riusa il layer, riscrive solo i pixel
   const session = renderer.xr.getSession();
   const glBinding = renderer.xr.getBinding();
   const refSpace = await session.requestReferenceSpace('local-floor');
   const old = photoLayer;
-  if (old) { old.destroy(); photoLayer = undefined; }   // libera il vecchio prima di creare il nuovo
-      const glx = renderer.getContext();
-    subTex.forEach(t => { try { glx.deleteTexture(t); } catch (e) { log('ERRORE delete: ' + e); } });
-    subTex.length = 0;
-    log('texture layer cancellate, GL ' + glx.getError());
+  if (old) { old.destroy(); photoLayer = undefined; }
   const deg = Math.PI / 180;
   photoLayer = glBinding.createEquirectLayer({
     space: refSpace,
     viewPixelWidth: EQ_W, viewPixelHeight: EQ_H,
-    isStatic: true, layout: photoStereo ? 'stereo' : 'mono',
+    isStatic: false, layout: photoStereo ? 'stereo' : 'mono',
     textureType: photoStereo ? 'texture-array' : 'texture',
-    radius: 0,                              // 0 = sfera a distanza infinita
-    centralHorizontalAngle: 190 * deg,      // ampiezza orizzontale
-    upperVerticalAngle: 53 * deg,           // limite superiore
-    lowerVerticalAngle: -53 * deg,          // limite inferiore
+    radius: 0,
+    centralHorizontalAngle: 190 * deg,
+    upperVerticalAngle: 53 * deg,
+    lowerVerticalAngle: -53 * deg,
     transform: new XRRigidTransform({ x: 0, y: 1.6, z: 0 })
   });
+  eqKey = key;
   const others = Array.from(session.renderState.layers).filter(l => l !== old);
   session.updateRenderState({ layers: [photoLayer, ...others] });
   photoDrawn = false;
 }
-
 
 // ============================================================
 // 11. CONVERSIONE FISHEYE -> EQUIRETTANGOLARE
@@ -638,7 +638,7 @@ function animate(time, frame) {
         // due occhi: ognuno convertito da fisheye e scritto nel suo strato del layer
         for (const [eye, bmp] of [['left', photoBitmap], ['right', photoBitmapR]]) {
           const sub = binding.getSubImage(photoLayer, frame, eye);
-          subTex.push(sub.colorTexture);
+          
           const v = sub.viewport;
           const c = PROVA_SENZA_CONVERSIONE ? bmp : fisheyeToEquirect(bmp, EQ_W, EQ_H, 190 * deg, 53 * deg, -53 * deg);
           gl.bindTexture(gl.TEXTURE_2D_ARRAY, sub.colorTexture);
@@ -743,6 +743,7 @@ function animate(time, frame) {
 // 13. AVVIO DEL CICLO
 // ============================================================
 renderer.xr.addEventListener('sessionend', () => {
+  eqKey = null;
   photoLayer = undefined;
   builtFor = null;
   photoDrawn = false;
