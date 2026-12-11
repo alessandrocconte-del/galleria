@@ -21,7 +21,7 @@ function log(msg) {
   try { localStorage.setItem('logsalvato', logBox.textContent); } catch (e) { }
 }
 try { logBox.textContent = localStorage.getItem('logsalvato') || ''; } catch (e) { }
-log('main.js caricato - versione 63');
+log('main.js caricato - versione 64');
 
 
 // ============================================================
@@ -33,10 +33,7 @@ const EQ_W = 8192, EQ_H = 4570;       // dimensioni (pixel) del layer equirettan
 let thetaMaxDeg = 93.7;                 // metà dell'angolo diagonale della lente (gradi)
 let kProj = 0;                        // forma della proiezione: 0 = equidistante
 const PROVA_SENZA_CONVERSIONE = true;      // TEMPORANEA: true = niente conversione, scrive il fisheye grezzo
-// TEST: spinge il browser a fare un garbage collection (libera i layer distrutti)
-function forzaGC() {
-  try { for (let i = 0; i < 6; i++) { const a = new ArrayBuffer(64 * 1024 * 1024); new Uint8Array(a)[0] = 1; } } catch (e) { }
-}
+const subTex = [];          // TEST: texture dei layer fisheye, da cancellare quando il layer viene distrutto
 
 
 
@@ -468,6 +465,10 @@ async function buildEquirectLayer() {
   const refSpace = await session.requestReferenceSpace('local-floor');
   const old = photoLayer;
   if (old) { old.destroy(); photoLayer = undefined; }   // libera il vecchio prima di creare il nuovo
+      const glx = renderer.getContext();
+    subTex.forEach(t => { try { glx.deleteTexture(t); } catch (e) { log('ERRORE delete: ' + e); } });
+    subTex.length = 0;
+    log('texture layer cancellate, GL ' + glx.getError());
   const deg = Math.PI / 180;
   photoLayer = glBinding.createEquirectLayer({
     space: refSpace,
@@ -637,6 +638,7 @@ function animate(time, frame) {
         // due occhi: ognuno convertito da fisheye e scritto nel suo strato del layer
         for (const [eye, bmp] of [['left', photoBitmap], ['right', photoBitmapR]]) {
           const sub = binding.getSubImage(photoLayer, frame, eye);
+          subTex.push(sub.colorTexture);
           const v = sub.viewport;
           const c = PROVA_SENZA_CONVERSIONE ? bmp : fisheyeToEquirect(bmp, EQ_W, EQ_H, 190 * deg, 53 * deg, -53 * deg);
           gl.bindTexture(gl.TEXTURE_2D_ARRAY, sub.colorTexture);
@@ -666,7 +668,7 @@ function animate(time, frame) {
       }
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
       log('foto disegnata');
-      setTimeout(forzaGC, 1000);
+
     } catch (e) { log('ERRORE disegno: ' + e); }
   }
 
