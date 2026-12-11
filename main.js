@@ -21,7 +21,7 @@ function log(msg) {
   try { localStorage.setItem('logsalvato', logBox.textContent); } catch (e) { }
 }
 try { logBox.textContent = localStorage.getItem('logsalvato') || ''; } catch (e) { }
-log('main.js caricato - versione 65');
+log('main.js caricato - versione 66');
 
 
 // ============================================================
@@ -217,6 +217,8 @@ function changePhoto(d) {
 
 
 
+
+
 // ============================================================
 // 9. PANORAMA 360 STEREO (due layer equirettangolari da 180 gradi) + SLIDESHOW
 // Ogni serie = 4 file: ..L_fronte, ..L_retro, ..R_fronte, ..R_retro (png o jpg).
@@ -227,11 +229,14 @@ function changePhoto(d) {
 // -> scrittura dei pixel nel frame successivo. Un layer lasciato vuoto
 // e inattivo per qualche secondo manda in crash il browser del Quest.
 // Si possono scegliere piu' serie insieme: tasto B/Y (come per le foto) = successiva/precedente.
+// I due layer (fronte e retro) NON sono statici e vengono creati una volta sola: cambiando serie
+// si riscrivono solo i pixel. Creare e distruggere layer a ogni cambio consumava ~400 MB per serie
+// (la memoria dei layer distrutti si libera solo a fine sessione) e portava il browser al limite.
 // ============================================================
 const PANO_PPD = 40;                       // pixel per grado dei file prodotti dallo script
 const PANO_PRELOAD = true;                 // decodifica in anticipo la coppia fronte della serie successiva
 const PANO_ORIENT = [{ x: 0, y: 0, z: 0, w: 1 }, { x: 0, y: 1, z: 0, w: 0 }];   // fronte, retro
-let pano = null;      // { sets, idx, sel, step, layers, busy, bmps, w, h, gen, pre }
+let pano = null;      // { sets, idx, sel, step, layers, ldim, busy, bmps, w, h, gen, pre }
 
 // copia 1:1 di un bitmap in un canvas WebGL (i pixel viaggiano GPU -> GPU)
 function bitmapToGLCanvas(bmp, W, H) {
@@ -309,7 +314,7 @@ function start360(files) {
   if (photoBitmapR) { photoBitmapR.close(); photoBitmapR = undefined; }
   photoFiles = [];
   photoFisheye = true;          // blocca le levette di spostamento
-  pano = { sets, idx: 0, sel: sets[0], step: 0, layers: [], busy: false, bmps: null, w: 0, h: 0, gen: 0, pre: null };
+  pano = { sets, idx: 0, sel: sets[0], step: 0, layers: [], ldim: [], busy: false, bmps: null, w: 0, h: 0, gen: 0, pre: null };
   log('360: ' + sets.length + (sets.length === 1 ? ' serie' : ' serie (B/Y per cambiare)') + ', entra in VR');
 }
 
@@ -328,16 +333,8 @@ function changePano(d) {
     else { p.pre.dead = true; if (p.pre.bmps) p.pre.bmps.forEach(b => b.close()); }
     p.pre = null;
   }
-  // 3. toglie e distrugge i layer della serie corrente
-  const gone = p.layers;
-  p.layers = [];
-  const session = renderer.xr.getSession();
-  if (session) {
-    const others = Array.from(session.renderState.layers).filter(l => !gone.includes(l));
-    session.updateRenderState({ layers: others });
-  }
-  gone.forEach(l => { try { l.destroy(); } catch (e) { } });
-  // 4. riparte dalla nuova serie
+  // 3. i layer restano dove sono: la vecchia serie resta visibile finche' non viene riscritta
+  // 4. riparte dalla nuova serie (ricomincia dalla fronte)
   p.idx = idx; p.sel = p.sets[idx]; p.step = 0; p.w = 0; p.h = 0;
   if (pre) { p.bmps = pre; p.w = pre[0].width; p.h = pre[0].height; }
   log('360 ' + (idx + 1) + '/' + p.sets.length + ': ' + p.sel.name + (pre ? ' (precaricata)' : ''));
@@ -362,9 +359,22 @@ function panoPreload() {
   })().catch(e => log('ERRORE precarico: ' + e));
 }
 
+// toglie dalla scena e distrugge il layer dello step i (usato solo se la nuova serie ha dimensioni diverse)
+function panoDropLayer(i) {
+  const l = pano.layers[i];
+  if (!l) return;
+  pano.layers[i] = undefined;
+  const session = renderer.xr.getSession();
+  if (session) {
+    const others = Array.from(session.renderState.layers).filter(x => x !== l);
+    session.updateRenderState({ layers: others });
+  }
+  try { l.destroy(); } catch (e) { }
+}
+
 // crea il layer della metà corrente (step 0 = fronte, 1 = retro), con le dimensioni dei file
 async function buildPanoLayer() {
-  const p = pano, gen = p.gen;
+  const p = pano, gen = p.gen, step = p.step;
   const session = renderer.xr.getSession();
   const glBinding = renderer.xr.getBinding();
   const refSpace = await session.requestReferenceSpace('local-floor');
@@ -375,15 +385,17 @@ async function buildPanoLayer() {
   const layer = glBinding.createEquirectLayer({
     space: refSpace,
     viewPixelWidth: p.w, viewPixelHeight: p.h,
-    isStatic: true, layout: 'stereo', textureType: 'texture-array',
+    isStatic: false, layout: 'stereo', textureType: 'texture-array',
     radius: 0,
     centralHorizontalAngle: ha * deg,
     upperVerticalAngle: va * deg, lowerVerticalAngle: -va * deg,
-    transform: new XRRigidTransform({ x: 0, y: 1.6, z: 0 }, PANO_ORIENT[p.step])
+    transform: new XRRigidTransform({ x: 0, y: 1.6, z: 0 }, PANO_ORIENT[step])
   });
-  p.layers.push(layer);
-  const others = Array.from(session.renderState.layers).filter(l => !p.layers.includes(l));
-  session.updateRenderState({ layers: [...p.layers, ...others] });
+  p.layers[step] = layer;
+  p.ldim[step] = { w: p.w, h: p.h };
+  const mine = p.layers.filter(Boolean);
+  const others = Array.from(session.renderState.layers).filter(l => !mine.includes(l));
+  session.updateRenderState({ layers: [...mine, ...others] });
   log('layer ' + p.w + 'x' + p.h + ' ' + ha.toFixed(2) + ' gradi');
 }
 
@@ -411,7 +423,11 @@ function pano360Step(frame) {
     return;
   }
 
-  if (pano.layers.length <= pano.step) {
+  // layer esistente ma di dimensioni diverse da quelle della serie: lo ricrea
+  const dim = pano.ldim[pano.step];
+  if (pano.layers[pano.step] && (dim.w !== pano.w || dim.h !== pano.h)) panoDropLayer(pano.step);
+
+  if (!pano.layers[pano.step]) {
     const p = pano, gen = p.gen;
     p.busy = true;
     buildPanoLayer().catch(e => log('ERRORE layer: ' + e)).finally(() => { if (gen === p.gen) p.busy = false; });
@@ -638,7 +654,7 @@ function animate(time, frame) {
         // due occhi: ognuno convertito da fisheye e scritto nel suo strato del layer
         for (const [eye, bmp] of [['left', photoBitmap], ['right', photoBitmapR]]) {
           const sub = binding.getSubImage(photoLayer, frame, eye);
-          
+
           const v = sub.viewport;
           const c = PROVA_SENZA_CONVERSIONE ? bmp : fisheyeToEquirect(bmp, EQ_W, EQ_H, 190 * deg, 53 * deg, -53 * deg);
           gl.bindTexture(gl.TEXTURE_2D_ARRAY, sub.colorTexture);
@@ -747,6 +763,6 @@ renderer.xr.addEventListener('sessionend', () => {
   photoLayer = undefined;
   builtFor = null;
   photoDrawn = false;
-  if (pano) { pano.gen++; pano.layers = []; pano.step = 0; panoFreeBitmaps(); pano.busy = false; }
+  if (pano) { pano.gen++; pano.layers = []; pano.ldim = []; pano.step = 0; panoFreeBitmaps(); pano.busy = false; }
 });
 renderer.setAnimationLoop(animate);
