@@ -21,7 +21,7 @@ function log(msg) {
   try { localStorage.setItem('logsalvato', logBox.textContent); } catch (e) { }
 }
 try { logBox.textContent = localStorage.getItem('logsalvato') || ''; } catch (e) { }
-log('main.js caricato - versione 61');
+log('main.js caricato - versione 62');
 
 
 // ============================================================
@@ -32,6 +32,7 @@ let currentIndex = 0;                 // foto attualmente mostrata
 const EQ_W = 8192, EQ_H = 4570;       // dimensioni (pixel) del layer equirettangolare per i fisheye
 let thetaMaxDeg = 93.7;                 // metà dell'angolo diagonale della lente (gradi)
 let kProj = 0;                        // forma della proiezione: 0 = equidistante
+const PROVA_SENZA_CONVERSIONE = true;      // TEMPORANEA: true = niente conversione, scrive il fisheye grezzo
 
 
 
@@ -633,9 +634,9 @@ function animate(time, frame) {
         for (const [eye, bmp] of [['left', photoBitmap], ['right', photoBitmapR]]) {
           const sub = binding.getSubImage(photoLayer, frame, eye);
           const v = sub.viewport;
-          const c = fisheyeToEquirect(bmp, EQ_W, EQ_H, 190 * deg, 53 * deg, -53 * deg);
+          const c = PROVA_SENZA_CONVERSIONE ? bmp : fisheyeToEquirect(bmp, EQ_W, EQ_H, 190 * deg, 53 * deg, -53 * deg);
           gl.bindTexture(gl.TEXTURE_2D_ARRAY, sub.colorTexture);
-          gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, v.x, v.y, sub.imageIndex || 0, EQ_W, EQ_H, 1, gl.RGBA, gl.UNSIGNED_BYTE, c);
+          gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, v.x, v.y, sub.imageIndex || 0, PROVA_SENZA_CONVERSIONE ? bmp.width : EQ_W, PROVA_SENZA_CONVERSIONE ? bmp.height : EQ_H, 1, gl.RGBA, gl.UNSIGNED_BYTE, c);
 
           log(eye + ' idx ' + sub.imageIndex + ' GL ' + gl.getError());
         }
