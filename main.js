@@ -21,7 +21,7 @@ function log(msg) {
   try { localStorage.setItem('logsalvato', logBox.textContent); } catch (e) { }
 }
 try { logBox.textContent = localStorage.getItem('logsalvato') || ''; } catch (e) { }
-log('main.js caricato - versione 62');
+log('main.js caricato - versione 63');
 
 
 // ============================================================
@@ -33,6 +33,10 @@ const EQ_W = 8192, EQ_H = 4570;       // dimensioni (pixel) del layer equirettan
 let thetaMaxDeg = 93.7;                 // metà dell'angolo diagonale della lente (gradi)
 let kProj = 0;                        // forma della proiezione: 0 = equidistante
 const PROVA_SENZA_CONVERSIONE = true;      // TEMPORANEA: true = niente conversione, scrive il fisheye grezzo
+// TEST: spinge il browser a fare un garbage collection (libera i layer distrutti)
+function forzaGC() {
+  try { for (let i = 0; i < 6; i++) { const a = new ArrayBuffer(64 * 1024 * 1024); new Uint8Array(a)[0] = 1; } } catch (e) { }
+}
 
 
 
@@ -662,6 +666,7 @@ function animate(time, frame) {
       }
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
       log('foto disegnata');
+      setTimeout(forzaGC, 1000);
     } catch (e) { log('ERRORE disegno: ' + e); }
   }
 
