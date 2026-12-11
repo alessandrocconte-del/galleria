@@ -21,7 +21,7 @@ function log(msg) {
   try { localStorage.setItem('logsalvato', logBox.textContent); } catch (e) { }
 }
 try { logBox.textContent = localStorage.getItem('logsalvato') || ''; } catch (e) { }
-log('main.js caricato - versione 60');
+log('main.js caricato - versione 61');
 
 
 // ============================================================
@@ -198,6 +198,10 @@ async function buildLayer() {
 // ============================================================
 // 8. STATO DEI CONTROLLI E CAMBIO FOTO
 // ============================================================
+let photoDrawn = false;                      // true quando i pixel sono già stati copiati nel layer
+const photoPos = { x: 0, y: 1.6, z: -6 };    // posizione della foto (metri), modificata dalle levette
+const prevPressed = {};                      // stato precedente dei pulsanti, per reagire solo alla pressione
+const prevStick = {};
 let photoLoading = false;
 function changePhoto(d) {
   if (pano && pano.sets && pano.sets.length > 1) { changePano(d); return; }
@@ -632,7 +636,7 @@ function animate(time, frame) {
           const c = fisheyeToEquirect(bmp, EQ_W, EQ_H, 190 * deg, 53 * deg, -53 * deg);
           gl.bindTexture(gl.TEXTURE_2D_ARRAY, sub.colorTexture);
           gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, v.x, v.y, sub.imageIndex || 0, EQ_W, EQ_H, 1, gl.RGBA, gl.UNSIGNED_BYTE, c);
-         
+
           log(eye + ' idx ' + sub.imageIndex + ' GL ' + gl.getError());
         }
       } else if (photoStereo) {
@@ -650,7 +654,7 @@ function animate(time, frame) {
         if (photoFisheye) {
           const c = fisheyeToEquirect(photoBitmap, EQ_W, EQ_H, 190 * deg, 53 * deg, -53 * deg);
           gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, EQ_W, EQ_H, gl.RGBA, gl.UNSIGNED_BYTE, c);
-         
+
         } else {
           gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, photoBitmap);
         }
@@ -734,6 +738,6 @@ renderer.xr.addEventListener('sessionend', () => {
   photoLayer = undefined;
   builtFor = null;
   photoDrawn = false;
-   if (pano) { pano.gen++; pano.layers = []; pano.step = 0; panoFreeBitmaps(); pano.busy = false; }
+  if (pano) { pano.gen++; pano.layers = []; pano.step = 0; panoFreeBitmaps(); pano.busy = false; }
 });
 renderer.setAnimationLoop(animate);
