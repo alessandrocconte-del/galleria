@@ -21,7 +21,7 @@ function log(msg) {
   try { localStorage.setItem('logsalvato', logBox.textContent); } catch (e) { }
 }
 try { logBox.textContent = localStorage.getItem('logsalvato') || ''; } catch (e) { }
-log('main.js caricato - versione 59');
+log('main.js caricato - versione 60');
 
 
 // ============================================================
@@ -100,6 +100,7 @@ document.body.appendChild(label360);
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 100);
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });   // alpha: true serve per vedere i layer dietro la scena
+renderer.domElement.addEventListener('webglcontextlost', () => log('CONTESTO WEBGL PERSO'));
 renderer.setSize(window.innerWidth, window.innerHeight);
 document.body.appendChild(renderer.domElement);
 
@@ -197,21 +198,15 @@ async function buildLayer() {
 // ============================================================
 // 8. STATO DEI CONTROLLI E CAMBIO FOTO
 // ============================================================
-let photoDrawn = false;                      // true quando i pixel sono già stati copiati nel layer
-const photoPos = { x: 0, y: 1.6, z: -6 };    // posizione della foto (metri), modificata dalle levette
-const prevPressed = {};                      // stato precedente dei pulsanti, per reagire solo alla pressione
-const prevStick = {};
-
-
-// passa alla foto successiva (d = 1) o precedente (d = -1), in modo circolare
+let photoLoading = false;
 function changePhoto(d) {
   if (pano && pano.sets && pano.sets.length > 1) { changePano(d); return; }
-  if (photoFiles.length < 2) return;
+  if (photoFiles.length < 2 || photoLoading) return;
+  photoLoading = true;
   currentIndex = (currentIndex + d + photoFiles.length) % photoFiles.length;
   log('foto ' + (currentIndex + 1) + '/' + photoFiles.length);
-  loadPhoto(currentIndex).catch(e => log('ERRORE foto: ' + e));
+  loadPhoto(currentIndex).catch(e => log('ERRORE foto: ' + e)).finally(() => { photoLoading = false; });
 }
-
 
 
 
@@ -482,18 +477,24 @@ async function buildEquirectLayer() {
 }
 
 
-
-
 // ============================================================
 // 11. CONVERSIONE FISHEYE -> EQUIRETTANGOLARE
 // Usa un canvas nascosto con un suo contesto WebGL: per ogni pixel
 // dell'immagine di uscita calcola la direzione (azimut, elevazione),
 // la trasforma nel punto del fisheye (proiezione equidistante,
 // 190 gradi sulla diagonale) e legge quel pixel.
+// Il canvas, gli shader e il buffer vengono creati UNA VOLTA e riusati
+// per tutte le foto: creare e buttare un canvas da 8192x4570 a ogni
+// foto accumulava memoria della GPU. Per ogni foto si crea e si cancella
+// solo la texture sorgente.
 // ============================================================
-function fisheyeToEquirect(bmp, W, H, azSpan, elUp, elLow) {
+let feCtx = null;     // { W, H, canvas, g, prog, buf }
+
+function makeFisheyeConverter(W, H) {
   const canvas = new OffscreenCanvas(W, H);
   const g = canvas.getContext('webgl2', { antialias: false, preserveDrawingBuffer: true });
+  const ctx = { W, H, canvas, g, prog: null };
+  canvas.addEventListener('webglcontextlost', () => { log('CONTESTO CONVERSIONE PERSO'); if (feCtx === ctx) feCtx = null; });
   // --- compilazione degli shader ---
   const compile = (type, src) => {
     const s = g.createShader(type);
@@ -555,6 +556,7 @@ function fisheyeToEquirect(bmp, W, H, azSpan, elUp, elLow) {
   g.linkProgram(prog);
   if (!g.getProgramParameter(prog, g.LINK_STATUS)) throw new Error(g.getProgramInfoLog(prog));
   g.useProgram(prog);
+  ctx.prog = prog;
 
   // --- un rettangolo che copre tutto il canvas ---
   const buf = g.createBuffer();
@@ -563,9 +565,18 @@ function fisheyeToEquirect(bmp, W, H, azSpan, elUp, elLow) {
   const loc = g.getAttribLocation(prog, 'p');
   g.enableVertexAttribArray(loc);
   g.vertexAttribPointer(loc, 2, g.FLOAT, false, 0, 0);
+  g.viewport(0, 0, W, H);
+  return ctx;
+}
 
-  // --- la foto fisheye come texture ---
+function fisheyeToEquirect(bmp, W, H, azSpan, elUp, elLow) {
+  if (!feCtx || feCtx.W !== W || feCtx.H !== H || feCtx.g.isContextLost()) feCtx = makeFisheyeConverter(W, H);
+  const { g, prog, canvas } = feCtx;
+  g.useProgram(prog);
+
+  // --- la foto fisheye come texture (solo per questa conversione) ---
   const tex = g.createTexture();
+  g.activeTexture(g.TEXTURE0);
   g.bindTexture(g.TEXTURE_2D, tex);
   g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, g.RGBA, g.UNSIGNED_BYTE, bmp);
   g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, g.LINEAR);
@@ -583,10 +594,9 @@ function fisheyeToEquirect(bmp, W, H, azSpan, elUp, elLow) {
   g.uniform1f(g.getUniformLocation(prog, 'kProj'), kProj);
   g.viewport(0, 0, W, H);
   g.drawArrays(g.TRIANGLE_STRIP, 0, 4);
-  return canvas;
+  g.deleteTexture(tex);           // libera subito la texture della foto sorgente
+  return canvas;                  // il canvas resta vivo e viene riusato: NON perdere il contesto
 }
-
-
 
 
 
@@ -622,9 +632,7 @@ function animate(time, frame) {
           const c = fisheyeToEquirect(bmp, EQ_W, EQ_H, 190 * deg, 53 * deg, -53 * deg);
           gl.bindTexture(gl.TEXTURE_2D_ARRAY, sub.colorTexture);
           gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, v.x, v.y, sub.imageIndex || 0, EQ_W, EQ_H, 1, gl.RGBA, gl.UNSIGNED_BYTE, c);
-          const loseExt = c.getContext('webgl2').getExtension('WEBGL_lose_context');
-          if (loseExt) loseExt.loseContext();
-          c.width = 1; c.height = 1;
+         
           log(eye + ' idx ' + sub.imageIndex + ' GL ' + gl.getError());
         }
       } else if (photoStereo) {
@@ -642,10 +650,7 @@ function animate(time, frame) {
         if (photoFisheye) {
           const c = fisheyeToEquirect(photoBitmap, EQ_W, EQ_H, 190 * deg, 53 * deg, -53 * deg);
           gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, EQ_W, EQ_H, gl.RGBA, gl.UNSIGNED_BYTE, c);
-          // libera subito la memoria del canvas di conversione
-          const loseExt = c.getContext('webgl2').getExtension('WEBGL_lose_context');
-          if (loseExt) loseExt.loseContext();
-          c.width = 1; c.height = 1;
+         
         } else {
           gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, photoBitmap);
         }
