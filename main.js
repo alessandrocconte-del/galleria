@@ -21,7 +21,7 @@ function log(msg) {
   try { localStorage.setItem('logsalvato', logBox.textContent); } catch (e) { }
 }
 try { logBox.textContent = localStorage.getItem('logsalvato') || ''; } catch (e) { }
-log('main.js caricato - versione 68');
+log('main.js caricato - versione 69');
 
 
 // ============================================================
@@ -378,7 +378,7 @@ async function buildPanoLayer() {
     isStatic: false, layout: 'stereo', textureType: 'texture-array',
     radius: 0,
     centralHorizontalAngle: ha * deg,
-    upperVerticalAngle: va * deg, lowerVerticalAngle: -va * deg,
+    upperVerticalAngle: eMax * deg, lowerVerticalAngle: PANO_E_MIN * deg,
     transform: new XRRigidTransform({ x: 0, y: 1.6, z: 0 }, PANO_ORIENT[step])
   });
   p.layers[step] = layer;
