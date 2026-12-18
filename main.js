@@ -21,7 +21,7 @@ function log(msg) {
   try { localStorage.setItem('logsalvato', logBox.textContent); } catch (e) { }
 }
 try { logBox.textContent = localStorage.getItem('logsalvato') || ''; } catch (e) { }
-log('main.js caricato - versione 67');
+log('main.js caricato - versione 68');
 
 
 // ============================================================
@@ -223,10 +223,11 @@ function changePhoto(d) {
 // (la memoria dei layer distrutti si libera solo a fine sessione) e portava il browser al limite.
 // ============================================================
 const PANO_PPD = 40;                       // pixel per grado dei file prodotti dallo script
+
 const PANO_PRELOAD = true;                 // decodifica in anticipo la coppia fronte della serie successiva
 const PANO_ORIENT = [{ x: 0, y: 0, z: 0, w: 1 }, { x: 0, y: 1, z: 0, w: 0 }];   // fronte, retro
 let pano = null;      // { sets, idx, sel, step, layers, ldim, busy, bmps, w, h, gen, pre }
-
+const PANO_E_MIN = -70;                    // elevazione dell'ultima riga dei file (gradi); in alto arriva a PANO_E_MIN + altezza / PANO_PPD
 // copia 1:1 di un bitmap in un canvas WebGL (i pixel viaggiano GPU -> GPU)
 function bitmapToGLCanvas(bmp, W, H) {
   const canvas = new OffscreenCanvas(W, H);
@@ -370,7 +371,7 @@ async function buildPanoLayer() {
   if (gen !== p.gen) return;                  // nel frattempo e' stata cambiata serie
   const deg = Math.PI / 180;
   const ha = p.w / PANO_PPD;                  // ampiezza orizzontale (gradi), compresa la sovrapposizione
-  const va = p.h / PANO_PPD / 2;              // limite verticale (gradi)
+  const eMax = PANO_E_MIN + p.h / PANO_PPD;   // elevazione della prima riga (gradi): 70 con 5600 righe, 77 con 5880
   const layer = glBinding.createEquirectLayer({
     space: refSpace,
     viewPixelWidth: p.w, viewPixelHeight: p.h,
@@ -385,7 +386,7 @@ async function buildPanoLayer() {
   const mine = p.layers.filter(Boolean);
   const others = Array.from(session.renderState.layers).filter(l => !mine.includes(l));
   session.updateRenderState({ layers: [...mine, ...others] });
-  log('layer ' + p.w + 'x' + p.h + ' ' + ha.toFixed(2) + ' gradi');
+  log('layer ' + p.w + 'x' + p.h + ' ' + ha.toFixed(2) + ' gradi, elevazione ' + PANO_E_MIN + '..' + eMax.toFixed(1));
 }
 
 // un passo per frame: decodifica la coppia -> crea il layer -> scrive i due occhi nello stesso frame
