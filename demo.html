@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>360° 3D panoramas - Alessandro Conte</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #111; color: #fff; font-family: system-ui, Arial, sans-serif; }
+  #wrap { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+          text-align: center; padding: 0 6vw 90px; box-sizing: border-box; }
+  h1 { font-size: 40px; font-weight: 600; margin: 0 0 36px; line-height: 1.25; }
+  p { font-size: 28px; line-height: 1.4; margin: 0 0 14px; color: #ddd; max-width: 1100px; }
+  #status { font-size: 32px; margin-top: 30px; color: #8fd; min-height: 1.4em; }
+  #status.err { color: #f88; }
+</style>
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="wrap">
+  <h1>14.4K+ resolution 360° 3D panoramas<br>by Alessandro Conte</h1>
+  <p>When the first download is complete, press &ldquo;Enter VR&rdquo;.</p>
+  <p>To move to the next image, press any button.</p>
+  <div id="status">Downloading… 0%</div>
+</div>
+<script type="module" src="demo.js"></script>
+</body>
+</html>
