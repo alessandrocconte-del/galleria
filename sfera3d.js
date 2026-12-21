@@ -8,7 +8,7 @@
 //   sfera3d.html                       -> cartella predefinita DEFAULT_FOLDER
 //   sfera3d.html?f=sfera3d/02/         -> un'altra cartella
 // Altri parametri (tutti facoltativi): rot=GRADI (ruota la sfera attorno alla verticale), grid=COLONNE (default 1200),
-//   emax=77 (elevazione della riga alta del colore: 77 per 5880 righe, 70 per 5600), ipd=6.8, fs=1.2 (risoluzione del visore), debug
+//   flat (sfera semplice, solo colore: serve a controllare la mappatura), emax=77 (elevazione della riga alta del colore: 77 per 5880 righe, 70 per 5600), ipd=6.8, fs=1.2 (risoluzione del visore), debug
 // ============================================================
 import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
@@ -28,6 +28,7 @@ const FB_SCALE = Number(Q.get('fs') || 1.2);
 const TILE_MARGIN = 8;                                    // pixel di sovrapposizione tra le due texture (nasconde la giunzione)
 const COL_W = 360 * PPD, COL_H = Math.round((E_MAX - E_MIN) * PPD);
 
+const FLAT = Q.has('flat');                               // sfera semplice con il solo colore (nessuna profondita', raggio 10 m)
 const DEBUG = Q.has('debug');
 let logBox = null;
 if (DEBUG) {
@@ -39,7 +40,7 @@ function log(msg) {
   console.log(msg);
   if (logBox) logBox.textContent = ((logBox.textContent + msg + '\n').split('\n')).slice(-14).join('\n');
 }
-log('sfera3d.js caricato - versione 1');
+log('sfera3d.js caricato - versione 2' + (FLAT ? ' (flat)' : ''));
 const statusEl = document.getElementById('status');
 
 
@@ -77,7 +78,7 @@ function buildHalf(o) {
       let s = 0;
       for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) s += sampleDepth(dep, dw, dh, x0 + a * dxCell / 3, y0 + b * dyCell / 3);
       const D = s / 9 / 1000;                                 // metri
-      const rho = Math.max(D * ce, r * 1.001);
+      const rho = Math.max(D * ce, r * 1.001, 1e-6);
       const t = Math.sqrt(rho * rho - r * r);
       const sp = Math.sin(phi * DEG), cp = Math.cos(phi * DEG);
       pos[3 * k] = -r * cp + t * sp;
@@ -170,17 +171,20 @@ renderer.setAnimationLoop(() => {
 // ============================================================
 async function start() {
   const prog = { loaded: 0, total: 0, onChange: showProgress };
-  const names = ['colore.jpg', 'prof_alto.png', 'prof_basso.png'];
+  const names = FLAT ? ['colore.jpg'] : ['colore.jpg', 'prof_alto.png', 'prof_basso.png'];
   const [bColor, bHi, bLo] = await Promise.all(names.map(n => fetchBlob(FOLDER + n, prog)));
   statusEl.textContent = 'Preparing…';
   log('scaricati: colore ' + (bColor.size / 1e6).toFixed(1) + ' MB');
 
   // --- profondita': mm = alto * 256 + basso ---
-  const [hi, lo] = await Promise.all([readGray(bHi), readGray(bLo)]);
-  if (hi.w !== lo.w || hi.h !== lo.h) throw new Error('i due file di profondita\' hanno dimensioni diverse');
-  const dw = hi.w, dh = hi.h;
-  const dep = new Float32Array(dw * dh);
-  for (let n = 0; n < dep.length; n++) dep[n] = hi.d[4 * n] * 256 + lo.d[4 * n];
+  let dw = 16, dh = 8, dep = new Float32Array(dw * dh).fill(10000);       // flat: sfera di raggio 10 m
+  if (!FLAT) {
+    const [hi, lo] = await Promise.all([readGray(bHi), readGray(bLo)]);
+    if (hi.w !== lo.w || hi.h !== lo.h) throw new Error('i due file di profondita\' hanno dimensioni diverse');
+    dw = hi.w; dh = hi.h;
+    dep = new Float32Array(dw * dh);
+    for (let n = 0; n < dep.length; n++) dep[n] = hi.d[4 * n] * 256 + lo.d[4 * n];
+  }
   log('profondita ' + dw + 'x' + dh);
 
   // --- colore: due texture con un margine di sovrapposizione (limite di dimensione delle texture) ---
@@ -204,7 +208,7 @@ async function start() {
     tex.needsUpdate = true;
 
     const g = buildHalf({ dep, dw, dh, az0: T.az0, az1: T.az1, nAz: GRID_AZ / 2, nEl: GRID_EL, eMax: E_MAX, eMin: E_MIN,
-                          ipdCm: IPD_CM, ppd: PPD, colH: COL_H, tileC0: T.c0, tileW });
+                          ipdCm: FLAT ? 0 : IPD_CM, ppd: PPD, colH: COL_H, tileC0: T.c0, tileW });
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(g.pos, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(g.uv, 2));
