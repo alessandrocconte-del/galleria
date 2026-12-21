@@ -18,19 +18,22 @@ const PANO_PPD = 40;
 const PANO_E_MIN = -70;                      // elevazione dell'ultima riga dei file (gradi)
 const PANO_ORIENT = [{ x: 0, y: 0, z: 0, w: 1 }, { x: 0, y: 1, z: 0, w: 0 }];   // fronte, retro
 
-// ---------- LOG (solo console; a schermo con demo.html?debug) ----------
+// ---------- LOG (solo console; a schermo con demo.html?debug, e in questo caso sopravvive a un ricaricamento) ----------
 const DEBUG = new URLSearchParams(location.search).has('debug');
 let logBox = null;
 if (DEBUG) {
   logBox = document.createElement('pre');
   logBox.style.cssText = 'position:fixed;bottom:0;left:0;color:#0f0;font-size:14px;z-index:10;margin:0';
+  try { logBox.textContent = localStorage.getItem('demolog') || ''; } catch (e) { }
   document.body.appendChild(logBox);
 }
 function log(msg) {
   console.log(msg);
-  if (logBox) logBox.textContent = ((logBox.textContent + msg + '\n').split('\n')).slice(-9).join('\n');
+  if (!logBox) return;
+  logBox.textContent = ((logBox.textContent + msg + '\n').split('\n')).slice(-14).join('\n');
+  try { localStorage.setItem('demolog', logBox.textContent); } catch (e) { }
 }
-log('demo.js caricato - versione 1');
+log('--- demo.js caricato - versione 2 ---');
 
 const statusEl = document.getElementById('status');
 
@@ -84,7 +87,7 @@ camera.position.set(0, 1.6, 3);
 // ============================================================
 let pano = null;     // { sets, idx, sel, step, layers, ldim, busy, bmps, w, h, gen, pre, doneAt }
 let inputReadyAt = 0, lastAdvance = 0;
-const prevDown = {};
+const prevDown = {}, prevStick = {};
 
 function getSet(i) {
   const s = pano.sets[i];
@@ -288,7 +291,11 @@ function animate(time, frame) {
     for (const src of session.inputSources) {
       const gp = src.gamepad;
       if (!gp) continue;
-      const down = gp.buttons.some(b => b.pressed);
+      const st = gp.buttons[3];                                   // click della levetta destra = esce dalla VR
+      const stDown = !!(st && st.pressed);
+      if (stDown && !prevStick[src.handedness] && src.handedness === 'right') session.end();
+      prevStick[src.handedness] = stDown;
+      const down = gp.buttons.some((b, i) => b.pressed && !(i === 3 && src.handedness === 'right'));
       const id = src.handedness || 'x';
       if (down && !prevDown[id]) advance();
       prevDown[id] = down;
