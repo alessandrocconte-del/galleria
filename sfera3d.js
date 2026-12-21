@@ -17,7 +17,7 @@ import { VRButton } from 'three/addons/webxr/VRButton.js';
 const DEFAULT_FOLDER = 'sfera3d/01/';
 const Q = new URLSearchParams(location.search);
 const FOLDER = (Q.get('f') || DEFAULT_FOLDER).replace(/\/?$/, '/');
-const VERSION = '3';
+const VERSION = '4';
 const E_MAX = Number(Q.get('emax') || 77);                // elevazione della prima riga del colore (gradi)
 const IPD_CM = Number(Q.get('ipd') || 6.8);               // lo stesso usato nello stitch e in profondita.py
 const GRID_AZ = Math.max(120, Math.round(Number(Q.get('grid') || 1200) / 2) * 2);   // colonne di vertici su tutta la sfera
@@ -25,7 +25,8 @@ const ROT_DEG = Number(Q.get('rot') || 0);
 const FB_SCALE = Number(Q.get('fs') || 1.2);
 const TILE_MARGIN = 8;                                    // pixel di sovrapposizione tra le due texture (nasconde la giunzione)
 
-const FLAT = Q.has('flat');                               // sfera semplice con il solo colore (nessuna profondita', raggio 10 m)
+const TEST = Q.has('test');                               // al posto del colore una griglia numerata (azimut / elevazione)
+const FLAT = Q.has('flat') || TEST;                               // sfera semplice con il solo colore (nessuna profondita', raggio 10 m)
 const DEBUG = Q.has('debug');
 let logBox = null;
 if (DEBUG) {
@@ -111,6 +112,32 @@ async function jpegSize(blob) {
   throw new Error('intestazione JPEG non riconosciuta');
 }
 
+// Griglia di prova 14400 x 5880: linee ogni 10 gradi, numeri ogni 30; colore = azimut; azimut 0 al centro dell'immagine
+async function testImage() {
+  const W = 14400, H = 5880, P = 40, EM = E_MAX;
+  const c = new OffscreenCanvas(W, H);
+  const g = c.getContext('2d');
+  for (let a = -180; a < 180; a += 10) {
+    g.fillStyle = 'hsl(' + ((a + 180) / 360 * 300) + ',55%,' + (Math.round((a + 180) / 10) % 2 ? 30 : 38) + '%)';
+    g.fillRect((a + 180) * P, 0, 10 * P, H);
+  }
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = 'bold 150px sans-serif';
+  for (let e = Math.floor(EM / 10) * 10; e >= EM - H / P; e -= 10) {
+    const y = (EM - e) * P;
+    g.fillStyle = e === 0 ? '#fff' : '#000'; g.fillRect(0, y - (e === 0 ? 8 : 3), W, e === 0 ? 16 : 6);
+  }
+  for (let a = -180; a < 180; a += 10) {
+    g.fillStyle = '#000'; g.fillRect((a + 180) * P - 3, 0, 6, H);
+  }
+  g.fillStyle = '#fff';
+  for (let a = -180; a < 180; a += 30) for (let e = 60; e >= -60; e -= 30) {
+    g.fillText(a + ' / ' + e, (a + 180) * P + 5 * P, (EM - e) * P - 90);
+  }
+  g.font = 'bold 260px sans-serif';
+  g.fillText('TOP', 7200, 250); g.fillText('BOTTOM', 3600, H - 200); g.fillText('BOTTOM', 10800, H - 200);
+  return c.convertToBlob({ type: 'image/jpeg', quality: 0.95 });
+}
+
 // ---- DOWNLOAD BEGIN ----
 async function fetchBlob(url, prog) {
   const r = await fetch(url);
@@ -194,7 +221,8 @@ renderer.setAnimationLoop(() => {
 async function start() {
   const prog = { loaded: 0, total: 0, onChange: showProgress };
   const names = FLAT ? ['colore.jpg'] : ['colore.jpg', 'prof_alto.png', 'prof_basso.png'];
-  const [bColor, bHi, bLo] = await Promise.all(names.map(n => fetchBlob(FOLDER + n, prog)));
+  let [bColor, bHi, bLo] = await Promise.all(names.map(n => fetchBlob(FOLDER + n, prog)));
+  if (TEST) { bColor = await testImage(); log('immagine di prova generata'); }
   statusEl.textContent = 'Preparing…';
   log('scaricati: colore ' + (bColor.size / 1e6).toFixed(1) + ' MB');
 
