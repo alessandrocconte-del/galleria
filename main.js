@@ -228,6 +228,7 @@ const PANO_PRELOAD = true;                 // decodifica in anticipo la coppia f
 const PANO_ORIENT = [{ x: 0, y: 0, z: 0, w: 1 }, { x: 0, y: 1, z: 0, w: 0 }];   // fronte, retro
 let pano = null;      // { sets, idx, sel, step, layers, ldim, busy, bmps, w, h, gen, pre }
 const PANO_E_MIN = -70;                    // elevazione dell'ultima riga dei file (gradi); in alto arriva a PANO_E_MIN + altezza / PANO_PPD
+const LAYER_H_MIN = 5880;                  // altezza minima dei layer (righe): le serie piu' basse (senza cappello) vi stanno dentro senza ricreare i layer
 // copia 1:1 di un bitmap in un canvas WebGL (i pixel viaggiano GPU -> GPU)
 function bitmapToGLCanvas(bmp, W, H) {
   const canvas = new OffscreenCanvas(W, H);
@@ -355,10 +356,7 @@ function panoDropLayer(i) {
   if (!l) return;
   pano.layers[i] = undefined;
   const session = renderer.xr.getSession();
-  if (session) {
-    const others = Array.from(session.renderState.layers).filter(x => x !== l);
-    session.updateRenderState({ layers: others });
-  }
+  if (session) session.updateRenderState({ layers: pano.layers.filter(Boolean) });
   try { l.destroy(); } catch (e) { }
 }
 
@@ -371,10 +369,11 @@ async function buildPanoLayer() {
   if (gen !== p.gen) return;                  // nel frattempo e' stata cambiata serie
   const deg = Math.PI / 180;
   const ha = p.w / PANO_PPD;                  // ampiezza orizzontale (gradi), compresa la sovrapposizione
-  const eMax = PANO_E_MIN + p.h / PANO_PPD;   // elevazione della prima riga (gradi): 70 con 5600 righe, 77 con 5880
+  const lh = Math.max(p.h, LAYER_H_MIN);               // altezza del layer (righe)
+  const eMax = PANO_E_MIN + lh / PANO_PPD;             // 77 con 5880 righe
   const layer = glBinding.createEquirectLayer({
     space: refSpace,
-    viewPixelWidth: p.w, viewPixelHeight: p.h,
+    viewPixelWidth: p.w, viewPixelHeight: lh,
     isStatic: false, layout: 'stereo', textureType: 'texture-array',
     radius: 0,
     centralHorizontalAngle: ha * deg,
@@ -382,11 +381,9 @@ async function buildPanoLayer() {
     transform: new XRRigidTransform({ x: 0, y: 1.6, z: 0 }, PANO_ORIENT[step])
   });
   p.layers[step] = layer;
-  p.ldim[step] = { w: p.w, h: p.h };
-  const mine = p.layers.filter(Boolean);
-  const others = Array.from(session.renderState.layers).filter(l => !mine.includes(l));
-  session.updateRenderState({ layers: [...mine, ...others] });
-  log('layer ' + p.w + 'x' + p.h + ' ' + ha.toFixed(2) + ' gradi, elevazione ' + PANO_E_MIN + '..' + eMax.toFixed(1));
+  p.ldim[step] = { w: p.w, h: lh };
+  session.updateRenderState({ layers: p.layers.filter(Boolean) });
+  log('layer ' + p.w + 'x' + lh + ' ' + ha.toFixed(2) + ' gradi, elevazione ' + PANO_E_MIN + '..' + eMax.toFixed(1));
 }
 
 // un passo per frame: decodifica la coppia -> crea il layer -> scrive i due occhi nello stesso frame
@@ -415,7 +412,7 @@ function pano360Step(frame) {
 
   // layer esistente ma di dimensioni diverse da quelle della serie: lo ricrea
   const dim = pano.ldim[pano.step];
-  if (pano.layers[pano.step] && (dim.w !== pano.w || dim.h !== pano.h)) panoDropLayer(pano.step);
+  if (pano.layers[pano.step] && (dim.w !== pano.w || dim.h !== Math.max(pano.h, LAYER_H_MIN))) panoDropLayer(pano.step);
 
   if (!pano.layers[pano.step]) {
     const p = pano, gen = p.gen;
@@ -448,6 +445,10 @@ function pano360Step(frame) {
         const loseExt = c.getContext('webgl2').getExtension('WEBGL_lose_context');
         if (loseExt) loseExt.loseContext();
         c.width = 1; c.height = 1;
+      }
+      const lh = pano.ldim[pano.step].h;
+      if (pano.h < lh) {      // serie senza cappello: le righe in alto del layer vanno a zero (nero)
+        gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, v.x, v.y + pano.h, sub.imageIndex || 0, pano.w, lh - pano.h, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(pano.w * (lh - pano.h) * 4));
       }
       pano.bmps[i].close();
       log('360 ' + (pano.step ? 'retro ' : 'fronte ') + eye + ' GL ' + gl.getError() + ' ' + Math.round(performance.now() - t2) + ' ms');
