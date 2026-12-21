@@ -8,7 +8,7 @@
 //   sfera3d.html                       -> cartella predefinita DEFAULT_FOLDER
 //   sfera3d.html?f=sfera3d/02/         -> un'altra cartella
 // Altri parametri (tutti facoltativi): rot=GRADI (ruota la sfera attorno alla verticale), grid=COLONNE (default 1200),
-//   flat (sfera semplice, solo colore: serve a controllare la mappatura), emax=77 (elevazione della riga alta del colore: 77 per 5880 righe, 70 per 5600), ipd=6.8, fs=1.2 (risoluzione del visore), debug
+//   flat (sfera semplice, solo colore: serve a controllare la mappatura), emax=77 (elevazione della riga alta del colore), ipd=6.8, nocenter (non centra la sfera sulla testa), fs=1.2 (risoluzione del visore), debug
 // ============================================================
 import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
@@ -17,16 +17,13 @@ import { VRButton } from 'three/addons/webxr/VRButton.js';
 const DEFAULT_FOLDER = 'sfera3d/01/';
 const Q = new URLSearchParams(location.search);
 const FOLDER = (Q.get('f') || DEFAULT_FOLDER).replace(/\/?$/, '/');
-const PPD = 40;                                           // pixel per grado del colore
+const VERSION = '3';
 const E_MAX = Number(Q.get('emax') || 77);                // elevazione della prima riga del colore (gradi)
-const E_MIN = -70;                                        // elevazione dell'ultima riga del colore
 const IPD_CM = Number(Q.get('ipd') || 6.8);               // lo stesso usato nello stitch e in profondita.py
 const GRID_AZ = Math.max(120, Math.round(Number(Q.get('grid') || 1200) / 2) * 2);   // colonne di vertici su tutta la sfera
-const GRID_EL = Math.round(GRID_AZ * (E_MAX - E_MIN) / 360);                        // righe di vertici (stessa densita' angolare)
 const ROT_DEG = Number(Q.get('rot') || 0);
 const FB_SCALE = Number(Q.get('fs') || 1.2);
 const TILE_MARGIN = 8;                                    // pixel di sovrapposizione tra le due texture (nasconde la giunzione)
-const COL_W = 360 * PPD, COL_H = Math.round((E_MAX - E_MIN) * PPD);
 
 const FLAT = Q.has('flat');                               // sfera semplice con il solo colore (nessuna profondita', raggio 10 m)
 const DEBUG = Q.has('debug');
@@ -40,7 +37,8 @@ function log(msg) {
   console.log(msg);
   if (logBox) logBox.textContent = ((logBox.textContent + msg + '\n').split('\n')).slice(-14).join('\n');
 }
-log('sfera3d.js caricato - versione 2' + (FLAT ? ' (flat)' : ''));
+log('sfera3d.js caricato - versione ' + VERSION + (FLAT ? ' (flat)' : ''));
+document.getElementById('ver').textContent = 'Version ' + VERSION + (FLAT ? ' (flat)' : '');
 const statusEl = document.getElementById('status');
 
 
@@ -100,6 +98,19 @@ function buildHalf(o) {
 // ---- GEOMETRY END ----
 
 
+// Dimensioni del JPEG dall'intestazione (senza decodificarlo)
+async function jpegSize(blob) {
+  const u = new Uint8Array(await blob.slice(0, 1 << 20).arrayBuffer());
+  let p = 2;
+  while (p + 9 < u.length) {
+    if (u[p] !== 0xFF) { p++; continue; }
+    const m = u[p + 1];
+    if (m >= 0xC0 && m <= 0xCF && m !== 0xC4 && m !== 0xC8 && m !== 0xCC) return { h: (u[p + 5] << 8) | u[p + 6], w: (u[p + 7] << 8) | u[p + 8] };
+    p += 2 + ((u[p + 2] << 8) | u[p + 3]);
+  }
+  throw new Error('intestazione JPEG non riconosciuta');
+}
+
 // ---- DOWNLOAD BEGIN ----
 async function fetchBlob(url, prog) {
   const r = await fetch(url);
@@ -149,6 +160,10 @@ renderer.xr.setFoveation(0);
 renderer.domElement.addEventListener('webglcontextlost', () => log('CONTESTO WEBGL PERSO'));
 scene.background = new THREE.Color(0x000000);
 
+const group = new THREE.Group();
+scene.add(group);
+let centerFrames = 0;                                        // dopo l'ingresso in VR la sfera viene centrata sulla testa
+renderer.xr.addEventListener('sessionstart', () => { centerFrames = 3; group.position.set(0, 0, 0); });
 const prevStick = {};
 renderer.setAnimationLoop(() => {
   const session = renderer.xr.getSession();
@@ -160,6 +175,13 @@ renderer.setAnimationLoop(() => {
       const down = !!(b && b.pressed);
       if (down && !prevStick.r) session.end();
       prevStick.r = down;
+    }
+  }
+  if (session && centerFrames > 0 && !Q.has('nocenter')) {
+    if (--centerFrames === 0) {
+      const p = renderer.xr.getCamera().position;
+      group.position.set(p.x, p.y, p.z);
+      log('sfera centrata sulla testa: ' + p.x.toFixed(2) + ' ' + p.y.toFixed(2) + ' ' + p.z.toFixed(2));
     }
   }
   renderer.render(scene, camera);
@@ -187,16 +209,24 @@ async function start() {
   }
   log('profondita ' + dw + 'x' + dh);
 
+  const { w: COL_W, h: COL_H } = await jpegSize(bColor);
+  const PPD = COL_W / 360;
+  const E_MIN = E_MAX - COL_H / PPD;
+  const GRID_EL = Math.max(8, Math.round(GRID_AZ * (E_MAX - E_MIN) / 360));
+  log('colore ' + COL_W + 'x' + COL_H + ' = ' + PPD.toFixed(2) + ' px/gradi, elevazione ' + E_MAX + ' .. ' + E_MIN.toFixed(1));
+  statusEl.textContent = 'Preparing… (' + COL_W + ' x ' + COL_H + ')';
+
   // --- colore: due texture con un margine di sovrapposizione (limite di dimensione delle texture) ---
-  const tileW = COL_W / 2 + TILE_MARGIN;
+  const tileW = Math.round(COL_W / 2) + TILE_MARGIN;
   const tiles = [
     { c0: 0, az0: -180, az1: 0 },
     { c0: COL_W - tileW, az0: 0, az1: 180 }
   ];
-  const group = new THREE.Group();
   group.rotation.y = -ROT_DEG * Math.PI / 180;
   for (const T of tiles) {
     const bmp = await createImageBitmap(bColor, T.c0, 0, tileW, COL_H, { imageOrientation: 'flipY' });
+    log('tile ' + bmp.width + 'x' + bmp.height + ' (atteso ' + tileW + 'x' + COL_H + ')');
+    if (bmp.width !== tileW || bmp.height !== COL_H) throw new Error('texture ' + bmp.width + 'x' + bmp.height + ' invece di ' + tileW + 'x' + COL_H);
     const tex = new THREE.Texture(bmp);
     tex.flipY = false;
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -217,7 +247,6 @@ async function start() {
     mesh.frustumCulled = false;
     group.add(mesh);
   }
-  scene.add(group);
   log('mesh: ' + GRID_AZ + ' x ' + GRID_EL + ' vertici (' + (GRID_AZ * GRID_EL * 2) + ' triangoli)');
 
   // un primo disegno carica subito le texture sulla GPU: all'ingresso in VR la scena e' gia' pronta
