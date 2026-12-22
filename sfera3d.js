@@ -17,7 +17,7 @@ import { VRButton } from 'three/addons/webxr/VRButton.js';
 const DEFAULT_FOLDER = 'sfera3d/01/';
 const Q = new URLSearchParams(location.search);
 const FOLDER = (Q.get('f') || DEFAULT_FOLDER).replace(/\/?$/, '/');
-const VERSION = '5';
+const VERSION = '6';
 const TUNE = new URLSearchParams(location.search).has('tune');   // pannello in VR per regolare la mappatura
 const E_MAX = Number(Q.get('emax') || 77);                // elevazione della prima riga del colore (gradi)
 const IPD_CM = Number(Q.get('ipd') || 6.8);               // lo stesso usato nello stitch e in profondita.py
@@ -88,7 +88,7 @@ function buildHalf(o) {
       pos[3 * k + 1] = t * te;
       pos[3 * k + 2] = -r * sp - t * cp;
       uv[2 * k] = ((phi + 180) * ppd - tileC0) / tileW;
-      uv[2 * k + 1] = 1 - (eMax - e) * ppd / colH;            // bitmap capovolto alla decodifica: v = 0 in basso
+      uv[2 * k + 1] = 1 - (eMax - e) * ppd / colH;            // v = 1 in alto
     }
   }
   const idx = new Uint32Array(nAz * nEl * 6);
@@ -387,18 +387,24 @@ async function start() {
     { c0: COL_W - tileW, az0: 0, az1: 180 }
   ];
   group.rotation.y = -ROT_DEG * Math.PI / 180;
+  // Il JPEG si decodifica UNA volta per intero; i due pezzi si copiano su canvas con drawImage.
+  // (il ritaglio fatto con createImageBitmap sul Quest restituiva il secondo pezzo spostato)
+  const full = await createImageBitmap(bColor);
+  log('decodificato ' + full.width + 'x' + full.height);
+  if (full.width !== COL_W || full.height !== COL_H) throw new Error('immagine ' + full.width + 'x' + full.height + ' invece di ' + COL_W + 'x' + COL_H);
   for (const T of tiles) {
-    const bmp = await createImageBitmap(bColor, T.c0, 0, tileW, COL_H, { imageOrientation: 'flipY' });
-    log('tile ' + bmp.width + 'x' + bmp.height + ' (atteso ' + tileW + 'x' + COL_H + ')');
-    if (bmp.width !== tileW || bmp.height !== COL_H) throw new Error('texture ' + bmp.width + 'x' + bmp.height + ' invece di ' + tileW + 'x' + COL_H);
-    const tex = new THREE.Texture(bmp);
-    tex.flipY = false;
+    const cv = document.createElement('canvas');
+    cv.width = tileW; cv.height = COL_H;
+    const cx = cv.getContext('2d', { alpha: false });
+    cx.drawImage(full, -T.c0, 0);
+    log('tile da colonna ' + T.c0 + ': ' + cv.width + 'x' + cv.height);
+    const tex = new THREE.Texture(cv);                        // canvas: flipY = true (predefinito), v = 1 e' la riga in alto
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.generateMipmaps = true;
     tex.minFilter = THREE.LinearMipmapLinearFilter;
     tex.magFilter = THREE.LinearFilter;
     tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-    tex.onUpdate = () => { try { bmp.close(); } catch (e) { } };      // dopo il caricamento sulla GPU libera la memoria
+    tex.onUpdate = () => { cv.width = cv.height = 1; };       // dopo il caricamento sulla GPU libera la memoria
     tex.needsUpdate = true;
 
     const opts = { dep, dw, dh, az0: T.az0, az1: T.az1, nAz: GRID_AZ / 2, nEl: GRID_EL, eMax: E_MAX, eMin: E_MIN,
@@ -414,6 +420,7 @@ async function start() {
     group.add(mesh);
     meshes.push({ geo, opts });
   }
+  full.close();
   log('mesh: ' + GRID_AZ + ' x ' + GRID_EL + ' vertici (' + (GRID_AZ * GRID_EL * 2) + ' triangoli)');
 
   // un primo disegno carica subito le texture sulla GPU: all'ingresso in VR la scena e' gia' pronta
