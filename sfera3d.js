@@ -8,7 +8,7 @@
 //   sfera3d.html                       -> cartella predefinita DEFAULT_FOLDER
 //   sfera3d.html?f=sfera3d/02/         -> un'altra cartella
 // Altri parametri (tutti facoltativi): rot=GRADI (ruota la sfera attorno alla verticale), grid=COLONNE (default 1200),
-//   tune (pannello in VR per regolare la mappatura con le levette), flat (sfera semplice, solo colore: serve a controllare la mappatura), emax=77 (elevazione della riga alta del colore), ipd=6.8, nocenter (non centra la sfera sulla testa), fs=1.2 (risoluzione del visore), debug
+//   tune (pannello in VR per regolare la mappatura con le levette), flat (sfera semplice, solo colore: serve a controllare la mappatura), emax=77 (elevazione della riga alta del colore), ipd=6.8, nocenter (non centra la sfera sulla testa), fs=2 (risoluzione del visore), bias=0 (nitidezza texture: negativo = piu' nitida), debug
 // ============================================================
 import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
@@ -17,13 +17,13 @@ import { VRButton } from 'three/addons/webxr/VRButton.js';
 const DEFAULT_FOLDER = 'sfera3d/01/';
 const Q = new URLSearchParams(location.search);
 const FOLDER = (Q.get('f') || DEFAULT_FOLDER).replace(/\/?$/, '/');
-const VERSION = '7';
+const VERSION = '8';
 const TUNE = new URLSearchParams(location.search).has('tune');   // pannello in VR per regolare la mappatura
 const E_MAX = Number(Q.get('emax') || 77);                // elevazione della prima riga del colore (gradi)
 const IPD_CM = Number(Q.get('ipd') || 6.8);               // lo stesso usato nello stitch e in profondita.py
 const GRID_AZ = Math.max(120, Math.round(Number(Q.get('grid') || (TUNE ? 360 : 1200)) / 2) * 2);   // colonne di vertici su tutta la sfera
 const ROT_DEG = Number(Q.get('rot') || 0);
-const FB_SCALE = Number(Q.get('fs') || 1.2);
+const FB_SCALE = Number(Q.get('fs') || 2.0);
 const TILE_MARGIN = 8;                                    // pixel di sovrapposizione tra le due texture (nasconde la giunzione)
 
 const TEST = Q.has('test');                               // al posto del colore una griglia numerata (azimut / elevazione)
@@ -201,9 +201,21 @@ scene.add(group);
 let centerFrames = 0;                                        // dopo l'ingresso in VR la sfera viene centrata sulla testa
 renderer.xr.addEventListener('sessionstart', () => { centerFrames = 3; center.set(0, 0, 0); hudPlaced = false; applyRigid(); });
 renderer.xr.addEventListener('sessionend', () => {      // i valori regolati restano scritti sulla pagina
-  if (TUNE) statusEl.textContent = 'az ' + adj.az.toFixed(1) + ' | vspan ' + adj.vspan.toFixed(1) + ' | elShift ' + adj.elShift.toFixed(2) + ' | h ' + adj.h.toFixed(2) + ' | rot ' + adj.rot.toFixed(1);
+  if (TUNE) statusEl.textContent = 'az ' + adj.az.toFixed(1) + ' | vspan ' + adj.vspan.toFixed(1) + ' | elShift ' + adj.elShift.toFixed(2) + ' | h ' + adj.h.toFixed(2) + ' | rot ' + adj.rot.toFixed(1) + ' | bias ' + adj.bias.toFixed(2);
 });
 const prevStick = {};
+
+// ---------- NITIDEZZA DELLA TEXTURE: spostamento del livello di mipmap (negativo = piu' nitida) ----------
+const BIAS = { value: Number(Q.get('bias') || 0) };
+function sharpMaterial(tex) {
+  const mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide });
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uBias = BIAS;
+    sh.fragmentShader = 'uniform float uBias;\n' + sh.fragmentShader.replace('#include <map_fragment>',
+      'diffuseColor *= texture2D( map, vMapUv, uBias );');
+  };
+  return mat;
+}
 
 // ---------- REGOLAZIONE DAL VISORE (?tune) ----------
 const meshes = [];                                           // { geo, opts } per ricostruire i vertici
@@ -212,7 +224,8 @@ const PARAMS = [
   { k: 'vspan',   name: 'Apertura verticale (gradi)', def: 147, step: 0.5,  rate: 15,  min: 90,  max: 179 },
   { k: 'elShift', name: 'Spostamento verticale (gradi)', def: 0, step: 0.25, rate: 8,  min: -45, max: 45 },
   { k: 'h',       name: 'Altezza del centro (m)',     def: 0,   step: 0.05, rate: 1,   min: -3,  max: 3 },
-  { k: 'rot',     name: 'Rotazione (gradi)',          def: ROT_DEG, step: 0.5, rate: 40, min: -360, max: 360 }
+  { k: 'rot',     name: 'Rotazione (gradi)',          def: ROT_DEG, step: 0.5, rate: 40, min: -360, max: 360 },
+  { k: 'bias',    name: 'Nitidezza (negativo = di piu)', def: BIAS.value, step: 0.1, rate: 1, min: -3, max: 1 }
 ];
 const adj = {};
 for (const p of PARAMS) adj[p.k] = p.def;
@@ -220,6 +233,7 @@ const center = new THREE.Vector3();                          // posizione della 
 let sel = 0, hudOn = TUNE, dirty = false, lastBuild = 0, lastHud = 0, lastT = 0, stickLatch = false, hudPlaced = false;
 
 function applyRigid() {
+  BIAS.value = adj.bias;
   group.position.set(center.x, center.y + adj.h, center.z);
   group.rotation.y = -adj.rot * Math.PI / 180;
 }
@@ -418,7 +432,7 @@ async function start() {
     geo.setAttribute('position', new THREE.BufferAttribute(g.pos, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(g.uv, 2));
     geo.setIndex(new THREE.BufferAttribute(g.idx, 1));
-    const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide }));
+    const mesh = new THREE.Mesh(geo, sharpMaterial(tex));
     mesh.frustumCulled = false;
     group.add(mesh);
     meshes.push({ geo, opts });
