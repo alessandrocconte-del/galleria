@@ -8,7 +8,7 @@
 //   sfera3d.html                       -> cartella predefinita DEFAULT_FOLDER
 //   sfera3d.html?f=sfera3d/02/         -> un'altra cartella
 // Altri parametri (tutti facoltativi): rot=GRADI (ruota la sfera attorno alla verticale), grid=COLONNE (default 1200),
-//   tune (pannello in VR per regolare la mappatura con le levette), flat (sfera semplice, solo colore: serve a controllare la mappatura), emax=77 (elevazione della riga alta del colore), ipd=6.8, nocenter (non centra la sfera sulla testa), fs=2 (risoluzione del visore), bias=0 (nitidezza texture: negativo = piu' nitida), debug
+//   tune (pannello in VR per regolare la mappatura con le levette), flat (sfera semplice, solo colore: serve a controllare la mappatura), emax=77 (elevazione della riga alta del colore), ipd=6.8, nocenter (non centra la sfera sulla testa), fs=2 (risoluzione del visore), bias=-3 (nitidezza texture: negativo = piu' nitida), debug
 // ============================================================
 import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
@@ -17,7 +17,7 @@ import { VRButton } from 'three/addons/webxr/VRButton.js';
 const DEFAULT_FOLDER = 'sfera3d/01/';
 const Q = new URLSearchParams(location.search);
 const FOLDER = (Q.get('f') || DEFAULT_FOLDER).replace(/\/?$/, '/');
-const VERSION = '8';
+const VERSION = '9';
 const TUNE = new URLSearchParams(location.search).has('tune');   // pannello in VR per regolare la mappatura
 const E_MAX = Number(Q.get('emax') || 77);                // elevazione della prima riga del colore (gradi)
 const IPD_CM = Number(Q.get('ipd') || 6.8);               // lo stesso usato nello stitch e in profondita.py
@@ -206,7 +206,7 @@ renderer.xr.addEventListener('sessionend', () => {      // i valori regolati res
 const prevStick = {};
 
 // ---------- NITIDEZZA DELLA TEXTURE: spostamento del livello di mipmap (negativo = piu' nitida) ----------
-const BIAS = { value: Number(Q.get('bias') || 0) };
+const BIAS = { value: Number(Q.get('bias') || -3) };
 function sharpMaterial(tex) {
   const mat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide });
   mat.onBeforeCompile = (sh) => {
