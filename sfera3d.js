@@ -4,7 +4,7 @@
 // sinistro come texture. In VR la geometria e' vera: lo stereo nasce dalla posizione reale degli occhi e muovendo la testa
 // di qualche centimetro si ha parallasse.
 //
-// Cartella dei dati (da profondita.py): colore.jpg, prof_alto.png, prof_basso.png
+// Cartella dei dati (da profondita.py): colore_sx.jpg, colore_dx.jpg, prof_alto.png, prof_basso.png
 //   sfera3d.html                       -> cartella predefinita DEFAULT_FOLDER
 //   sfera3d.html?f=sfera3d/02/         -> un'altra cartella
 // Altri parametri (tutti facoltativi): rot=GRADI (ruota la sfera attorno alla verticale), grid=COLONNE (default 1200),
@@ -17,7 +17,7 @@ import { VRButton } from 'three/addons/webxr/VRButton.js';
 const DEFAULT_FOLDER = 'sfera3d/01/';
 const Q = new URLSearchParams(location.search);
 const FOLDER = (Q.get('f') || DEFAULT_FOLDER).replace(/\/?$/, '/');
-const VERSION = '6';
+const VERSION = '7';
 const TUNE = new URLSearchParams(location.search).has('tune');   // pannello in VR per regolare la mappatura
 const E_MAX = Number(Q.get('emax') || 77);                // elevazione della prima riga del colore (gradi)
 const IPD_CM = Number(Q.get('ipd') || 6.8);               // lo stesso usato nello stitch e in profondita.py
@@ -139,7 +139,12 @@ async function testImage() {
   }
   g.font = 'bold 260px sans-serif';
   g.fillText('TOP', 7200, 250); g.fillText('BOTTOM', 3600, H - 200); g.fillText('BOTTOM', 10800, H - 200);
-  return c.convertToBlob({ type: 'image/jpeg', quality: 0.95 });
+  const tw = W / 2 + TILE_MARGIN;                       // due pezzi, come i file di profondita.py
+  return Promise.all([0, W - tw].map(x => {
+    const t = new OffscreenCanvas(tw, H);
+    t.getContext('2d').drawImage(c, -x, 0);
+    return t.convertToBlob({ type: 'image/jpeg', quality: 0.95 });
+  }));
 }
 
 // ---- DOWNLOAD BEGIN ----
@@ -356,11 +361,13 @@ renderer.setAnimationLoop((t) => {
 // ============================================================
 async function start() {
   const prog = { loaded: 0, total: 0, onChange: showProgress };
-  const names = FLAT ? ['colore.jpg'] : ['colore.jpg', 'prof_alto.png', 'prof_basso.png'];
-  let [bColor, bHi, bLo] = await Promise.all(names.map(n => fetchBlob(FOLDER + n, prog)));
-  if (TEST) { bColor = await testImage(); log('immagine di prova generata'); }
+  const names = TEST ? [] : ['colore_sx.jpg', 'colore_dx.jpg'].concat(FLAT ? [] : ['prof_alto.png', 'prof_basso.png']);
+  const files = await Promise.all(names.map(n => fetchBlob(FOLDER + n, prog)));
+  const bColor = TEST ? await testImage() : files.slice(0, 2);
+  const bHi = files[files.length - 2], bLo = files[files.length - 1];
+  if (TEST) log('immagine di prova generata');
   statusEl.textContent = 'Preparing…';
-  log('scaricati: colore ' + (bColor.size / 1e6).toFixed(1) + ' MB');
+  log('scaricati: colore ' + ((bColor[0].size + bColor[1].size) / 1e6).toFixed(1) + ' MB');
 
   // --- profondita': mm = alto * 256 + basso ---
   let dw = 16, dh = 8, dep = new Float32Array(dw * dh).fill(10000);       // flat: sfera di raggio 10 m
@@ -373,38 +380,34 @@ async function start() {
   }
   log('profondita ' + dw + 'x' + dh);
 
-  const { w: COL_W, h: COL_H } = await jpegSize(bColor);
+  const sizes = await Promise.all(bColor.map(jpegSize));
+  const tileW = sizes[0].w, COL_H = sizes[0].h, COL_W = (tileW - TILE_MARGIN) * 2;
+  if (sizes[1].w !== tileW || sizes[1].h !== COL_H) throw new Error('colore_sx e colore_dx hanno dimensioni diverse');
   const PPD = COL_W / 360;
   const E_MIN = E_MAX - COL_H / PPD;
   const GRID_EL = Math.max(8, Math.round(GRID_AZ * (E_MAX - E_MIN) / 360));
   log('colore ' + COL_W + 'x' + COL_H + ' = ' + PPD.toFixed(2) + ' px/gradi, elevazione ' + E_MAX + ' .. ' + E_MIN.toFixed(1));
   statusEl.textContent = 'Preparing… (' + COL_W + ' x ' + COL_H + ')';
 
-  // --- colore: due texture con un margine di sovrapposizione (limite di dimensione delle texture) ---
-  const tileW = Math.round(COL_W / 2) + TILE_MARGIN;
+  // --- colore: due JPEG separati (il Quest riduce a 7/8 un JPEG da 14400 x 5880: si verifica la dimensione decodificata) ---
   const tiles = [
     { c0: 0, az0: -180, az1: 0 },
     { c0: COL_W - tileW, az0: 0, az1: 180 }
   ];
   group.rotation.y = -ROT_DEG * Math.PI / 180;
-  // Il JPEG si decodifica UNA volta per intero; i due pezzi si copiano su canvas con drawImage.
-  // (il ritaglio fatto con createImageBitmap sul Quest restituiva il secondo pezzo spostato)
-  const full = await createImageBitmap(bColor);
-  log('decodificato ' + full.width + 'x' + full.height);
-  if (full.width !== COL_W || full.height !== COL_H) throw new Error('immagine ' + full.width + 'x' + full.height + ' invece di ' + COL_W + 'x' + COL_H);
-  for (const T of tiles) {
-    const cv = document.createElement('canvas');
-    cv.width = tileW; cv.height = COL_H;
-    const cx = cv.getContext('2d', { alpha: false });
-    cx.drawImage(full, -T.c0, 0);
-    log('tile da colonna ' + T.c0 + ': ' + cv.width + 'x' + cv.height);
-    const tex = new THREE.Texture(cv);                        // canvas: flipY = true (predefinito), v = 1 e' la riga in alto
+  for (let n = 0; n < tiles.length; n++) {
+    const T = tiles[n];
+    const bmp = await createImageBitmap(bColor[n], { imageOrientation: 'flipY' });
+    log('tile ' + bmp.width + 'x' + bmp.height + ' (atteso ' + tileW + 'x' + COL_H + ')');
+    if (bmp.width !== tileW || bmp.height !== COL_H) throw new Error('il visore ha ridotto l\'immagine: ' + bmp.width + 'x' + bmp.height + ' invece di ' + tileW + 'x' + COL_H);
+    const tex = new THREE.Texture(bmp);
+    tex.flipY = false;                                        // bitmap gia' capovolto alla decodifica: v = 1 e' la riga in alto
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.generateMipmaps = true;
     tex.minFilter = THREE.LinearMipmapLinearFilter;
     tex.magFilter = THREE.LinearFilter;
     tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-    tex.onUpdate = () => { cv.width = cv.height = 1; };       // dopo il caricamento sulla GPU libera la memoria
+    tex.onUpdate = () => { try { bmp.close(); } catch (e) { } };      // dopo il caricamento sulla GPU libera la memoria
     tex.needsUpdate = true;
 
     const opts = { dep, dw, dh, az0: T.az0, az1: T.az1, nAz: GRID_AZ / 2, nEl: GRID_EL, eMax: E_MAX, eMin: E_MIN,
@@ -420,7 +423,6 @@ async function start() {
     group.add(mesh);
     meshes.push({ geo, opts });
   }
-  full.close();
   log('mesh: ' + GRID_AZ + ' x ' + GRID_EL + ' vertici (' + (GRID_AZ * GRID_EL * 2) + ' triangoli)');
 
   // un primo disegno carica subito le texture sulla GPU: all'ingresso in VR la scena e' gia' pronta
