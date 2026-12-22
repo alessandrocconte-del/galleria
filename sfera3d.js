@@ -8,7 +8,7 @@
 //   sfera3d.html                       -> cartella predefinita DEFAULT_FOLDER
 //   sfera3d.html?f=sfera3d/02/         -> un'altra cartella
 // Altri parametri (tutti facoltativi): rot=GRADI (ruota la sfera attorno alla verticale), grid=COLONNE (default 1200),
-//   flat (sfera semplice, solo colore: serve a controllare la mappatura), emax=77 (elevazione della riga alta del colore), ipd=6.8, nocenter (non centra la sfera sulla testa), fs=1.2 (risoluzione del visore), debug
+//   tune (pannello in VR per regolare la mappatura con le levette), flat (sfera semplice, solo colore: serve a controllare la mappatura), emax=77 (elevazione della riga alta del colore), ipd=6.8, nocenter (non centra la sfera sulla testa), fs=1.2 (risoluzione del visore), debug
 // ============================================================
 import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
@@ -17,10 +17,11 @@ import { VRButton } from 'three/addons/webxr/VRButton.js';
 const DEFAULT_FOLDER = 'sfera3d/01/';
 const Q = new URLSearchParams(location.search);
 const FOLDER = (Q.get('f') || DEFAULT_FOLDER).replace(/\/?$/, '/');
-const VERSION = '4';
+const VERSION = '5';
+const TUNE = new URLSearchParams(location.search).has('tune');   // pannello in VR per regolare la mappatura
 const E_MAX = Number(Q.get('emax') || 77);                // elevazione della prima riga del colore (gradi)
 const IPD_CM = Number(Q.get('ipd') || 6.8);               // lo stesso usato nello stitch e in profondita.py
-const GRID_AZ = Math.max(120, Math.round(Number(Q.get('grid') || 1200) / 2) * 2);   // colonne di vertici su tutta la sfera
+const GRID_AZ = Math.max(120, Math.round(Number(Q.get('grid') || (TUNE ? 360 : 1200)) / 2) * 2);   // colonne di vertici su tutta la sfera
 const ROT_DEG = Number(Q.get('rot') || 0);
 const FB_SCALE = Number(Q.get('fs') || 1.2);
 const TILE_MARGIN = 8;                                    // pixel di sovrapposizione tra le due texture (nasconde la giunzione)
@@ -62,14 +63,17 @@ function sampleDepth(dep, dw, dh, x, y) {
 // Convenzioni di three.js: azimut 0 verso -Z, azimut positivo verso +X, y verso l'alto.
 function buildHalf(o) {
   const { dep, dw, dh, az0, az1, nAz, nEl, eMax, eMin, ipdCm, ppd, colH, tileC0, tileW } = o;
+  const adj = o.adj || { az: 360, vspan: eMax - eMin, elShift: 0 };
+  const azK = adj.az / 360, vK = adj.vspan / (eMax - eMin), eC = (eMax + eMin) / 2;
   const DEG = Math.PI / 180, r = ipdCm / 200;
   const nV = (nAz + 1) * (nEl + 1);
   const pos = new Float32Array(nV * 3), uv = new Float32Array(nV * 2);
   const dxCell = (az1 - az0) / nAz / 360 * dw, dyCell = dh / nEl;
   let k = 0;
   for (let j = 0; j <= nEl; j++) {
-    const e = eMax - (eMax - eMin) * j / nEl;
-    const ce = Math.cos(e * DEG), te = Math.tan(e * DEG);
+    const e = eMax - (eMax - eMin) * j / nEl;                 // elevazione del pixel nell'immagine
+    const eg = Math.max(-89.5, Math.min(89.5, eC + (e - eC) * vK + adj.elShift));   // elevazione a cui viene messo sulla sfera
+    const ce = Math.cos(eg * DEG), te = Math.tan(eg * DEG);
     const y0 = (eMax - e) / (eMax - eMin) * dh;
     for (let i = 0; i <= nAz; i++, k++) {
       const phi = az0 + (az1 - az0) * i / nAz;
@@ -79,7 +83,7 @@ function buildHalf(o) {
       const D = s / 9 / 1000;                                 // metri
       const rho = Math.max(D * ce, r * 1.001, 1e-6);
       const t = Math.sqrt(rho * rho - r * r);
-      const sp = Math.sin(phi * DEG), cp = Math.cos(phi * DEG);
+      const sp = Math.sin(phi * azK * DEG), cp = Math.cos(phi * azK * DEG);
       pos[3 * k] = -r * cp + t * sp;
       pos[3 * k + 1] = t * te;
       pos[3 * k + 2] = -r * sp - t * cp;
@@ -190,9 +194,138 @@ scene.background = new THREE.Color(0x000000);
 const group = new THREE.Group();
 scene.add(group);
 let centerFrames = 0;                                        // dopo l'ingresso in VR la sfera viene centrata sulla testa
-renderer.xr.addEventListener('sessionstart', () => { centerFrames = 3; group.position.set(0, 0, 0); });
+renderer.xr.addEventListener('sessionstart', () => { centerFrames = 3; center.set(0, 0, 0); hudPlaced = false; applyRigid(); });
+renderer.xr.addEventListener('sessionend', () => {      // i valori regolati restano scritti sulla pagina
+  if (TUNE) statusEl.textContent = 'az ' + adj.az.toFixed(1) + ' | vspan ' + adj.vspan.toFixed(1) + ' | elShift ' + adj.elShift.toFixed(2) + ' | h ' + adj.h.toFixed(2) + ' | rot ' + adj.rot.toFixed(1);
+});
 const prevStick = {};
-renderer.setAnimationLoop(() => {
+
+// ---------- REGOLAZIONE DAL VISORE (?tune) ----------
+const meshes = [];                                           // { geo, opts } per ricostruire i vertici
+const PARAMS = [
+  { k: 'az',      name: 'Copertura azimut (gradi)',   def: 360, step: 0.5,  rate: 20,  min: 270, max: 450 },
+  { k: 'vspan',   name: 'Apertura verticale (gradi)', def: 147, step: 0.5,  rate: 15,  min: 90,  max: 179 },
+  { k: 'elShift', name: 'Spostamento verticale (gradi)', def: 0, step: 0.25, rate: 8,  min: -45, max: 45 },
+  { k: 'h',       name: 'Altezza del centro (m)',     def: 0,   step: 0.05, rate: 1,   min: -3,  max: 3 },
+  { k: 'rot',     name: 'Rotazione (gradi)',          def: ROT_DEG, step: 0.5, rate: 40, min: -360, max: 360 }
+];
+const adj = {};
+for (const p of PARAMS) adj[p.k] = p.def;
+const center = new THREE.Vector3();                          // posizione della testa all'ingresso
+let sel = 0, hudOn = TUNE, dirty = false, lastBuild = 0, lastHud = 0, lastT = 0, stickLatch = false, hudPlaced = false;
+
+function applyRigid() {
+  group.position.set(center.x, center.y + adj.h, center.z);
+  group.rotation.y = -adj.rot * Math.PI / 180;
+}
+function rebuild() {
+  for (const m of meshes) {
+    const g = buildHalf(Object.assign({}, m.opts, { adj }));
+    m.geo.attributes.position.array.set(g.pos);
+    m.geo.attributes.position.needsUpdate = true;
+  }
+}
+
+const hudCanvas = document.createElement('canvas');
+hudCanvas.width = 1024; hudCanvas.height = 640;
+const hudTex = new THREE.CanvasTexture(hudCanvas);
+hudTex.colorSpace = THREE.SRGBColorSpace;
+const hud = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.5),
+  new THREE.MeshBasicMaterial({ map: hudTex, transparent: true, depthTest: false, side: THREE.DoubleSide }));
+hud.renderOrder = 10; hud.visible = false;
+scene.add(hud);
+const reticle = new THREE.Mesh(new THREE.RingGeometry(0.008, 0.012, 24),
+  new THREE.MeshBasicMaterial({ color: 0xffff00, depthTest: false, side: THREE.DoubleSide }));
+reticle.renderOrder = 11; reticle.visible = false;
+scene.add(reticle);
+
+const headPos = new THREE.Vector3(), headDir = new THREE.Vector3();
+const headQuat = new THREE.Quaternion();
+
+// Azimut ed elevazione (rispetto al centro della sfera) del punto al centro dello sguardo, per la sfera di 10 m
+function gazeAngles() {
+  const o = headPos.clone().sub(group.position);
+  const b = o.dot(headDir), c = o.lengthSq() - 100;
+  const p = o.addScaledVector(headDir, -b + Math.sqrt(Math.max(0, b * b - c)));
+  p.applyAxisAngle(new THREE.Vector3(0, 1, 0), -group.rotation.y);
+  return { az: Math.atan2(p.x, -p.z) * 180 / Math.PI, el: Math.atan2(p.y, Math.hypot(p.x, p.z)) * 180 / Math.PI };
+}
+
+function drawHud() {
+  const g = hudCanvas.getContext('2d');
+  g.clearRect(0, 0, 1024, 640);
+  g.fillStyle = 'rgba(0,0,0,0.75)'; g.fillRect(0, 0, 1024, 640);
+  g.font = '40px sans-serif'; g.textBaseline = 'middle';
+  PARAMS.forEach((p, i) => {
+    const y = 50 + i * 66;
+    g.fillStyle = i === sel ? '#ff0' : '#fff';
+    g.textAlign = 'left'; g.fillText((i === sel ? '\u25B6 ' : '   ') + p.name, 20, y);
+    g.textAlign = 'right'; g.fillText(adj[p.k].toFixed(2), 1000, y);
+  });
+  const a = gazeAngles(), d = headPos.clone().sub(group.position);
+  g.textAlign = 'left'; g.fillStyle = '#8fd'; g.font = '34px sans-serif';
+  g.fillText('Mirino: azimut ' + a.az.toFixed(1) + '   elevazione ' + a.el.toFixed(1), 20, 410);
+  g.fillText('Testa dal centro (m): x ' + d.x.toFixed(2) + '  y ' + d.y.toFixed(2) + '  z ' + d.z.toFixed(2), 20, 455);
+  g.fillStyle = '#bbb'; g.font = '30px sans-serif';
+  g.fillText('Levetta su/giu: scegli   sinistra/destra: cambia', 20, 520);
+  g.fillText('A o X: azzera la voce   B o Y: nascondi il pannello', 20, 562);
+  g.fillText('Click levetta destra: esci', 20, 604);
+  hudTex.needsUpdate = true;
+}
+
+function placeHud() {                                        // davanti a chi guarda, un po' in basso, poi resta fermo
+  const f = headDir.clone(); f.y = 0;
+  if (f.lengthSq() < 1e-4) f.set(0, 0, -1);
+  f.normalize();
+  hud.position.copy(headPos).addScaledVector(f, 1.3); hud.position.y -= 0.4;
+  hud.lookAt(headPos);
+  hudPlaced = true;
+}
+
+function tuneFrame(session, t) {
+  const dt = Math.min(0.05, (t - lastT) / 1000); lastT = t;
+  const cam = renderer.xr.getCamera();
+  headPos.setFromMatrixPosition(cam.matrixWorld);
+  headQuat.setFromRotationMatrix(cam.matrixWorld);
+  headDir.set(0, 0, -1).applyQuaternion(headQuat);
+  let ax = 0, ay = 0;
+  for (const src of session.inputSources) {
+    const gp = src.gamepad;
+    if (!gp) continue;
+    const x = gp.axes[2] || 0, y = gp.axes[3] || 0;
+    if (Math.abs(x) > Math.abs(ax)) ax = x;
+    if (Math.abs(y) > Math.abs(ay)) ay = y;
+    for (const n of [4, 5]) {                                // 4 = A/X, 5 = B/Y
+      const key = src.handedness + n, down = !!(gp.buttons[n] && gp.buttons[n].pressed);
+      if (down && !prevStick[key]) {
+        if (n === 5) { hudOn = !hudOn; if (hudOn) placeHud(); }
+        else if (hudOn) { adj[PARAMS[sel].k] = PARAMS[sel].def; dirty = true; }
+      }
+      prevStick[key] = down;
+    }
+  }
+  if (hudOn) {
+    if (Math.abs(ay) > 0.7 && Math.abs(ay) > Math.abs(ax)) {
+      if (!stickLatch) sel = (sel + (ay > 0 ? 1 : PARAMS.length - 1)) % PARAMS.length;
+      stickLatch = true;
+    } else if (Math.abs(ay) < 0.4) stickLatch = false;
+    if (Math.abs(ax) > 0.25 && Math.abs(ax) > Math.abs(ay)) {
+      const p = PARAMS[sel];                                 // poco inclinata = lento, tutta = veloce
+      adj[p.k] = Math.min(p.max, Math.max(p.min, adj[p.k] + Math.sign(ax) * ax * ax * p.rate * dt));
+      dirty = true;
+    }
+  }
+  applyRigid();
+  if (dirty && t - lastBuild > 100) { rebuild(); lastBuild = t; dirty = false; }
+  hud.visible = reticle.visible = hudOn;
+  if (hudOn) {
+    if (!hudPlaced) placeHud();
+    reticle.position.copy(headPos).addScaledVector(headDir, 1.2);
+    reticle.quaternion.copy(headQuat);
+    if (t - lastHud > 120) { drawHud(); lastHud = t; }
+  }
+}
+renderer.setAnimationLoop((t) => {
   const session = renderer.xr.getSession();
   if (session) {
     for (const src of session.inputSources) {
@@ -204,13 +337,16 @@ renderer.setAnimationLoop(() => {
       prevStick.r = down;
     }
   }
-  if (session && centerFrames > 0 && !Q.has('nocenter')) {
-    if (--centerFrames === 0) {
+  if (session && centerFrames > 0) {
+    if (--centerFrames === 0 && !Q.has('nocenter')) {
       const p = renderer.xr.getCamera().position;
-      group.position.set(p.x, p.y, p.z);
+      center.copy(p); hudPlaced = false;
+      applyRigid();
       log('sfera centrata sulla testa: ' + p.x.toFixed(2) + ' ' + p.y.toFixed(2) + ' ' + p.z.toFixed(2));
     }
   }
+  if (session && TUNE && centerFrames === 0) tuneFrame(session, t);
+  if (!session) hud.visible = reticle.visible = false;
   renderer.render(scene, camera);
 });
 
@@ -265,8 +401,10 @@ async function start() {
     tex.onUpdate = () => { try { bmp.close(); } catch (e) { } };      // dopo il caricamento sulla GPU libera la memoria
     tex.needsUpdate = true;
 
-    const g = buildHalf({ dep, dw, dh, az0: T.az0, az1: T.az1, nAz: GRID_AZ / 2, nEl: GRID_EL, eMax: E_MAX, eMin: E_MIN,
-                          ipdCm: FLAT ? 0 : IPD_CM, ppd: PPD, colH: COL_H, tileC0: T.c0, tileW });
+    const opts = { dep, dw, dh, az0: T.az0, az1: T.az1, nAz: GRID_AZ / 2, nEl: GRID_EL, eMax: E_MAX, eMin: E_MIN,
+                          ipdCm: FLAT ? 0 : IPD_CM, ppd: PPD, colH: COL_H, tileC0: T.c0, tileW };
+    if (PARAMS[1].def !== E_MAX - E_MIN) PARAMS[1].def = adj.vspan = E_MAX - E_MIN;
+    const g = buildHalf(Object.assign({}, opts, { adj }));
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(g.pos, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(g.uv, 2));
@@ -274,6 +412,7 @@ async function start() {
     const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide }));
     mesh.frustumCulled = false;
     group.add(mesh);
+    meshes.push({ geo, opts });
   }
   log('mesh: ' + GRID_AZ + ' x ' + GRID_EL + ' vertici (' + (GRID_AZ * GRID_EL * 2) + ' triangoli)');
 
