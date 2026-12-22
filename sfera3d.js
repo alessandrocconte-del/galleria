@@ -17,7 +17,7 @@ import { VRButton } from 'three/addons/webxr/VRButton.js';
 const DEFAULT_FOLDER = 'sfera3d/01/';
 const Q = new URLSearchParams(location.search);
 const FOLDER = (Q.get('f') || DEFAULT_FOLDER).replace(/\/?$/, '/');
-const VERSION = '9';
+const VERSION = '10';
 const TUNE = new URLSearchParams(location.search).has('tune');   // pannello in VR per regolare la mappatura
 const E_MAX = Number(Q.get('emax') || 77);                // elevazione della prima riga del colore (gradi)
 const IPD_CM = Number(Q.get('ipd') || 6.8);               // lo stesso usato nello stitch e in profondita.py
@@ -199,7 +199,7 @@ scene.background = new THREE.Color(0x000000);
 const group = new THREE.Group();
 scene.add(group);
 let centerFrames = 0;                                        // dopo l'ingresso in VR la sfera viene centrata sulla testa
-renderer.xr.addEventListener('sessionstart', () => { centerFrames = 3; center.set(0, 0, 0); hudPlaced = false; applyRigid(); });
+renderer.xr.addEventListener('sessionstart', () => { centerFrames = 3; center.set(0, 0, 0); move.set(0, 0, 0); hudPlaced = false; applyRigid(); });
 renderer.xr.addEventListener('sessionend', () => {      // i valori regolati restano scritti sulla pagina
   if (TUNE) statusEl.textContent = 'az ' + adj.az.toFixed(1) + ' | vspan ' + adj.vspan.toFixed(1) + ' | elShift ' + adj.elShift.toFixed(2) + ' | h ' + adj.h.toFixed(2) + ' | rot ' + adj.rot.toFixed(1) + ' | bias ' + adj.bias.toFixed(2);
 });
@@ -232,9 +232,36 @@ for (const p of PARAMS) adj[p.k] = p.def;
 const center = new THREE.Vector3();                          // posizione della testa all'ingresso
 let sel = 0, hudOn = TUNE, dirty = false, lastBuild = 0, lastHud = 0, lastT = 0, stickLatch = false, hudPlaced = false;
 
+// ---------- SPOSTAMENTO (levetta destra; con il grilletto destro premuto: su / giu) ----------
+const move = new THREE.Vector3();                            // dove ci si trova rispetto al punto di ripresa
+const MOVE_SPEED = 1.5, MOVE_MAX = 10;                       // m/s a levetta tutta spinta; distanza massima (m)
+let moveT = 0, aLatch = false;
+function moveFrame(session, t) {
+  const dt = Math.min(0.05, (t - moveT) / 1000); moveT = t;
+  for (const src of session.inputSources) {
+    const gp = src.gamepad;
+    if (!gp || src.handedness !== 'right') continue;
+    const dz = v => Math.abs(v) < 0.15 ? 0 : Math.sign(v) * (Math.abs(v) - 0.15) / 0.85;      // zona morta
+    const x = dz(gp.axes[2] || 0), y = dz(gp.axes[3] || 0);
+    const trigger = !!(gp.buttons[0] && gp.buttons[0].value > 0.5);
+    if (trigger) {
+      move.y -= y * MOVE_SPEED * dt;                          // levetta avanti = su
+    } else {
+      const m = renderer.xr.getCamera().matrixWorld.elements;
+      let fx = -m[8], fz = -m[10];                           // direzione dello sguardo, proiettata in orizzontale
+      const n = Math.hypot(fx, fz) || 1; fx /= n; fz /= n;
+      move.x += (-y * fx - x * fz) * MOVE_SPEED * dt;
+      move.z += (-y * fz + x * fx) * MOVE_SPEED * dt;
+    }
+    const a = !!(gp.buttons[4] && gp.buttons[4].pressed);    // A = torna al punto di ripresa (a pannello nascosto)
+    if (a && !aLatch && !hudOn) move.set(0, 0, 0);
+    aLatch = a;
+  }
+  move.clampLength(0, MOVE_MAX);
+}
 function applyRigid() {
   BIAS.value = adj.bias;
-  group.position.set(center.x, center.y + adj.h, center.z);
+  group.position.set(center.x - move.x, center.y + adj.h - move.y, center.z - move.z);
   group.rotation.y = -adj.rot * Math.PI / 180;
 }
 function rebuild() {
@@ -286,7 +313,7 @@ function drawHud() {
   g.fillText('Mirino: azimut ' + a.az.toFixed(1) + '   elevazione ' + a.el.toFixed(1), 20, 410);
   g.fillText('Testa dal centro (m): x ' + d.x.toFixed(2) + '  y ' + d.y.toFixed(2) + '  z ' + d.z.toFixed(2), 20, 455);
   g.fillStyle = '#bbb'; g.font = '30px sans-serif';
-  g.fillText('Levetta su/giu: scegli   sinistra/destra: cambia', 20, 520);
+  g.fillText('Levetta SINISTRA: su/giu scegli, lati cambia', 20, 520);
   g.fillText('A o X: azzera la voce   B o Y: nascondi il pannello', 20, 562);
   g.fillText('Click levetta destra: esci', 20, 604);
   hudTex.needsUpdate = true;
@@ -311,9 +338,7 @@ function tuneFrame(session, t) {
   for (const src of session.inputSources) {
     const gp = src.gamepad;
     if (!gp) continue;
-    const x = gp.axes[2] || 0, y = gp.axes[3] || 0;
-    if (Math.abs(x) > Math.abs(ax)) ax = x;
-    if (Math.abs(y) > Math.abs(ay)) ay = y;
+    if (src.handedness !== 'right') { ax = gp.axes[2] || 0; ay = gp.axes[3] || 0; }   // la destra serve per muoversi
     for (const n of [4, 5]) {                                // 4 = A/X, 5 = B/Y
       const key = src.handedness + n, down = !!(gp.buttons[n] && gp.buttons[n].pressed);
       if (down && !prevStick[key]) {
@@ -334,7 +359,6 @@ function tuneFrame(session, t) {
       dirty = true;
     }
   }
-  applyRigid();
   if (dirty && t - lastBuild > 100) { rebuild(); lastBuild = t; dirty = false; }
   hud.visible = reticle.visible = hudOn;
   if (hudOn) {
@@ -364,7 +388,11 @@ renderer.setAnimationLoop((t) => {
       log('sfera centrata sulla testa: ' + p.x.toFixed(2) + ' ' + p.y.toFixed(2) + ' ' + p.z.toFixed(2));
     }
   }
-  if (session && TUNE && centerFrames === 0) tuneFrame(session, t);
+  if (session && centerFrames === 0) {
+    moveFrame(session, t);
+    if (TUNE) tuneFrame(session, t);
+    applyRigid();
+  }
   if (!session) hud.visible = reticle.visible = false;
   renderer.render(scene, camera);
 });
