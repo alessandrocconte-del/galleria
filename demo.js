@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 
 // ---------- IMPOSTAZIONI ----------
-const SERIES = ['01', '02', '03', '04'];     // prefissi dei file: 01_L_fronte.jpg, 01_L_retro.jpg, 01_R_fronte.jpg, 01_R_retro.jpg
+const SERIES = ['01', '02', '03', '04', '05', '06'];     // prefissi dei file: 01_L_fronte.jpg, 01_L_retro.jpg, 01_R_fronte.jpg, 01_R_retro.jpg
 const BASE = 'demo360/';                     // cartella dei 16 file, relativa a demo.html
 const EXT = 'jpg';
 const AUTO_MS = 30000;                       // avanzamento automatico: ms da quando la serie e' completamente visibile
@@ -16,25 +16,21 @@ const INPUT_GUARD_MS = 1000;                 // ignora i tasti per 1 s dopo l'in
 const DEBOUNCE_MS = 600;                     // due pressioni piu' vicine di cosi' contano come una
 const PANO_PPD = 40;
 const PANO_E_MIN = -70;                      // elevazione dell'ultima riga dei file (gradi)
-const LAYER_H_MIN = 5880;                    // altezza minima dei layer (righe): le serie piu' basse (senza cappello) vi stanno dentro senza ricreare i layer
 const PANO_ORIENT = [{ x: 0, y: 0, z: 0, w: 1 }, { x: 0, y: 1, z: 0, w: 0 }];   // fronte, retro
 
-// ---------- LOG (solo console; a schermo con demo.html?debug, e in questo caso sopravvive a un ricaricamento) ----------
+// ---------- LOG (solo console; a schermo con demo.html?debug) ----------
 const DEBUG = new URLSearchParams(location.search).has('debug');
 let logBox = null;
 if (DEBUG) {
   logBox = document.createElement('pre');
   logBox.style.cssText = 'position:fixed;bottom:0;left:0;color:#0f0;font-size:14px;z-index:10;margin:0';
-  try { logBox.textContent = localStorage.getItem('demolog') || ''; } catch (e) { }
   document.body.appendChild(logBox);
 }
 function log(msg) {
   console.log(msg);
-  if (!logBox) return;
-  logBox.textContent = ((logBox.textContent + msg + '\n').split('\n')).slice(-14).join('\n');
-  try { localStorage.setItem('demolog', logBox.textContent); } catch (e) { }
+  if (logBox) logBox.textContent = ((logBox.textContent + msg + '\n').split('\n')).slice(-9).join('\n');
 }
-log('--- demo.js caricato - versione 3 ---');
+log('demo.js caricato - versione 1');
 
 const statusEl = document.getElementById('status');
 
@@ -88,7 +84,7 @@ camera.position.set(0, 1.6, 3);
 // ============================================================
 let pano = null;     // { sets, idx, sel, step, layers, ldim, busy, bmps, w, h, gen, pre, doneAt }
 let inputReadyAt = 0, lastAdvance = 0;
-const prevDown = {}, prevStick = {};
+const prevDown = {};
 
 function getSet(i) {
   const s = pano.sets[i];
@@ -163,8 +159,10 @@ function panoDropLayer(i) {
   if (!l) return;
   pano.layers[i] = undefined;
   const session = renderer.xr.getSession();
-  // lista propria: session.renderState.layers si aggiorna solo al frame dopo e conterrebbe ancora il layer da distruggere
-  if (session) session.updateRenderState({ layers: pano.layers.filter(Boolean) });
+  if (session) {
+    const others = Array.from(session.renderState.layers).filter(x => x !== l);
+    session.updateRenderState({ layers: others });
+  }
   try { l.destroy(); } catch (e) { }
 }
 
@@ -177,11 +175,10 @@ async function buildPanoLayer() {
   if (gen !== p.gen) return;
   const deg = Math.PI / 180;
   const ha = p.w / PANO_PPD;
-  const lh = Math.max(p.h, LAYER_H_MIN);               // altezza del layer (righe)
-  const eMax = PANO_E_MIN + lh / PANO_PPD;             // elevazione della riga piu' alta del layer: 77 con 5880 righe
+  const eMax = PANO_E_MIN + p.h / PANO_PPD;
   const layer = glBinding.createEquirectLayer({
     space: refSpace,
-    viewPixelWidth: p.w, viewPixelHeight: lh,
+    viewPixelWidth: p.w, viewPixelHeight: p.h,
     isStatic: false, layout: 'stereo', textureType: 'texture-array',
     radius: 0,
     centralHorizontalAngle: ha * deg,
@@ -189,9 +186,11 @@ async function buildPanoLayer() {
     transform: new XRRigidTransform({ x: 0, y: 1.6, z: 0 }, PANO_ORIENT[step])
   });
   p.layers[step] = layer;
-  p.ldim[step] = { w: p.w, h: lh };
-  session.updateRenderState({ layers: p.layers.filter(Boolean) });
-  log('layer ' + p.w + 'x' + lh + ' ' + ha.toFixed(2) + ' gradi, elevazione ' + PANO_E_MIN + '..' + eMax.toFixed(1));
+  p.ldim[step] = { w: p.w, h: p.h };
+  const mine = p.layers.filter(Boolean);
+  const others = Array.from(session.renderState.layers).filter(l => !mine.includes(l));
+  session.updateRenderState({ layers: [...mine, ...others] });
+  log('layer ' + p.w + 'x' + p.h + ' ' + ha.toFixed(2) + ' gradi, elevazione ' + PANO_E_MIN + '..' + eMax.toFixed(1));
 }
 
 // un passo per frame: (scarica e) decodifica la coppia -> crea il layer -> scrive i due occhi nello stesso frame
@@ -221,7 +220,7 @@ function pano360Step(frame) {
   }
 
   const dim = pano.ldim[pano.step];
-  if (pano.layers[pano.step] && (dim.w !== pano.w || dim.h !== Math.max(pano.h, LAYER_H_MIN))) panoDropLayer(pano.step);
+  if (pano.layers[pano.step] && (dim.w !== pano.w || dim.h !== pano.h)) panoDropLayer(pano.step);
 
   if (!pano.layers[pano.step]) {
     const p = pano, gen = p.gen;
@@ -242,10 +241,6 @@ function pano360Step(frame) {
       gl.bindTexture(gl.TEXTURE_2D_ARRAY, sub.colorTexture);
       // il bitmap e' gia' capovolto alla decodifica (flipY)
       gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, v.x, v.y, sub.imageIndex || 0, pano.w, pano.h, 1, gl.RGBA, gl.UNSIGNED_BYTE, pano.bmps[i]);
-      const lh = pano.ldim[pano.step].h;
-      if (pano.h < lh) {      // serie senza cappello: le righe in alto del layer (sopra il file) vanno a zero (nero)
-        gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, v.x, v.y + pano.h, sub.imageIndex || 0, pano.w, lh - pano.h, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(pano.w * (lh - pano.h) * 4));
-      }
       pano.bmps[i].close();
       log('360 ' + (pano.step ? 'retro ' : 'fronte ') + eye + ' GL ' + gl.getError());
     });
@@ -293,11 +288,7 @@ function animate(time, frame) {
     for (const src of session.inputSources) {
       const gp = src.gamepad;
       if (!gp) continue;
-      const st = gp.buttons[3];                                   // click della levetta destra = esce dalla VR
-      const stDown = !!(st && st.pressed);
-      if (stDown && !prevStick[src.handedness] && src.handedness === 'right') session.end();
-      prevStick[src.handedness] = stDown;
-      const down = gp.buttons.some((b, i) => b.pressed && !(i === 3 && src.handedness === 'right'));
+      const down = gp.buttons.some(b => b.pressed);
       const id = src.handedness || 'x';
       if (down && !prevDown[id]) advance();
       prevDown[id] = down;
