@@ -16,6 +16,7 @@ const INPUT_GUARD_MS = 1000;                 // ignora i tasti per 1 s dopo l'in
 const DEBOUNCE_MS = 600;                     // due pressioni piu' vicine di cosi' contano come una
 const PANO_PPD = 40;
 const PANO_E_MIN = -70;                      // elevazione dell'ultima riga dei file (gradi)
+const LAYER_H_MIN = 5880;                    // altezza minima del layer (77 gradi): le serie piu' basse hanno nero in alto, senza ricrearlo
 const PANO_ORIENT = [{ x: 0, y: 0, z: 0, w: 1 }, { x: 0, y: 1, z: 0, w: 0 }];   // fronte, retro
 
 // ---------- LOG (solo console; a schermo con demo.html?debug) ----------
@@ -30,7 +31,7 @@ function log(msg) {
   console.log(msg);
   if (logBox) logBox.textContent = ((logBox.textContent + msg + '\n').split('\n')).slice(-9).join('\n');
 }
-log('demo.js caricato - versione 1');
+log('demo.js caricato - versione 5');
 
 const statusEl = document.getElementById('status');
 
@@ -175,10 +176,11 @@ async function buildPanoLayer() {
   if (gen !== p.gen) return;
   const deg = Math.PI / 180;
   const ha = p.w / PANO_PPD;
-  const eMax = PANO_E_MIN + p.h / PANO_PPD;
+  const h = Math.max(p.h, LAYER_H_MIN);
+  const eMax = PANO_E_MIN + h / PANO_PPD;
   const layer = glBinding.createEquirectLayer({
     space: refSpace,
-    viewPixelWidth: p.w, viewPixelHeight: p.h,
+    viewPixelWidth: p.w, viewPixelHeight: h,
     isStatic: false, layout: 'stereo', textureType: 'texture-array',
     radius: 0,
     centralHorizontalAngle: ha * deg,
@@ -186,11 +188,11 @@ async function buildPanoLayer() {
     transform: new XRRigidTransform({ x: 0, y: 1.6, z: 0 }, PANO_ORIENT[step])
   });
   p.layers[step] = layer;
-  p.ldim[step] = { w: p.w, h: p.h };
+  p.ldim[step] = { w: p.w, h };
   const mine = p.layers.filter(Boolean);
   const others = Array.from(session.renderState.layers).filter(l => !mine.includes(l));
   session.updateRenderState({ layers: [...mine, ...others] });
-  log('layer ' + p.w + 'x' + p.h + ' ' + ha.toFixed(2) + ' gradi, elevazione ' + PANO_E_MIN + '..' + eMax.toFixed(1));
+  log('layer ' + p.w + 'x' + h + ' ' + ha.toFixed(2) + ' gradi, elevazione ' + PANO_E_MIN + '..' + eMax.toFixed(1));
 }
 
 // un passo per frame: (scarica e) decodifica la coppia -> crea il layer -> scrive i due occhi nello stesso frame
@@ -215,12 +217,16 @@ function pano360Step(frame) {
       p.w = b[0].width; p.h = b[0].height;
       p.bmps = b;
       log('decodifica ' + Math.round(performance.now() - t0) + ' ms');
-    })().catch(e => log('ERRORE decodifica: ' + e)).finally(() => { if (gen === p.gen) p.busy = false; });
+    })().then(() => { if (gen === p.gen) p.busy = false; })
+        .catch(e => {                                                  // serie che non si carica: dopo 3 s passa alla successiva
+          log('ERRORE serie ' + p.sel.name + ': ' + e);
+          setTimeout(() => { if (gen === p.gen) changePano(1); }, 3000);
+        });
     return;
   }
 
   const dim = pano.ldim[pano.step];
-  if (pano.layers[pano.step] && (dim.w !== pano.w || dim.h !== pano.h)) panoDropLayer(pano.step);
+  if (pano.layers[pano.step] && (dim.w !== pano.w || dim.h < pano.h)) panoDropLayer(pano.step);   // si ricrea solo se non basta
 
   if (!pano.layers[pano.step]) {
     const p = pano, gen = p.gen;
@@ -242,6 +248,14 @@ function pano360Step(frame) {
       // il bitmap e' gia' capovolto alla decodifica (flipY)
       gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, v.x, v.y, sub.imageIndex || 0, pano.w, pano.h, 1, gl.RGBA, gl.UNSIGNED_BYTE, pano.bmps[i]);
       pano.bmps[i].close();
+      const sopra = pano.ldim[pano.step].h - pano.h;                  // righe del layer non coperte da questa serie
+      if (sopra > 0) {
+        const nero = new Uint8Array(pano.w * sopra * 4);
+        for (let k = 3; k < nero.length; k += 4) nero[k] = 255;
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+        gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, v.x, v.y + pano.h, sub.imageIndex || 0, pano.w, sopra, 1, gl.RGBA, gl.UNSIGNED_BYTE, nero);
+      }
       log('360 ' + (pano.step ? 'retro ' : 'fronte ') + eye + ' GL ' + gl.getError());
     });
     log('scrittura ' + Math.round(performance.now() - t1) + ' ms');
